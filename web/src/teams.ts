@@ -225,10 +225,15 @@ export class TeamsScreen {
           return `<li class="${cf.length ? 'bad' : ''}"><span data-end="${l.at}">${esc(cd)}</span> ${esc(l.label || l.kind)} <span class="muted small">${esc(fmtAt(l.at, lang, tz, this.now()))}</span>${flag}</li>`;
         }).join('')}</ol>`
       : `<p class="muted small">${esc(L('teamNone'))}</p>`;
+    const assign = t.canEdit ? `<div class="tm-assign" data-tid="${x.id}"><span class="muted small">${esc(L('teamAssignees'))}</span>${t.members.map((m) => {
+      const label = m.playerName ? `${m.userName} (${m.playerName})` : (m.userName || m.userId);
+      const on = x.assignees.includes(m.userId) ? ' checked' : '';
+      return `<label class="tm-chk"><input type="checkbox" data-a="assignee" data-tid="${x.id}" value="${esc(m.userId)}"${on}> ${esc(label)}</label>`;
+    }).join('')}</div>` : '';
     const edit = t.canEdit ? `<div class="tm-t-edit">
         <select data-a="role" data-tid="${x.id}">${['clear', 'take', 'support', 'fake'].map((r) => `<option value="${r}"${r === x.role ? ' selected' : ''}>${esc(L(ROLE_KEY[r]))}</option>`).join('')}</select>
         <input data-a="notes" data-tid="${x.id}" value="${esc(x.notes)}" placeholder="${esc(L('teamNotes'))}">
-        <button class="gbtn tiny" data-a="tgt-del" data-tid="${x.id}">${esc(L('teamRemove'))}</button></div>` : '';
+        <button class="gbtn tiny" data-a="tgt-del" data-tid="${x.id}">${esc(L('teamRemove'))}</button></div>${assign}` : '';
     return `<article class="tm-tgt"><header><b>${esc(x.townName)}</b> <span class="pill">${esc(L(ROLE_KEY[x.role] ?? 'teamRoleTake'))}</span>
       ${x.islandX != null ? `<span class="muted small">${x.islandX},${x.islandY}</span>` : ''}
       ${who ? `<span class="muted small">${esc(L('teamAssignees'))}: ${esc(who)}</span>` : ''}</header>
@@ -279,6 +284,11 @@ export class TeamsScreen {
     this.el.querySelectorAll<HTMLElement>('[data-a=mem-del]').forEach((b) => b.addEventListener('click', () => void this.act({ action: 'member.remove', id: this.selected, userId: b.dataset.u })));
     this.el.querySelectorAll<HTMLSelectElement>('[data-a=role]').forEach((s) => s.addEventListener('change', () => void this.act({ action: 'target.update', id: this.selected, targetId: Number(s.dataset.tid), role: s.value })));
     this.el.querySelectorAll<HTMLInputElement>('[data-a=notes]').forEach((s) => s.addEventListener('change', () => void this.act({ action: 'target.update', id: this.selected, targetId: Number(s.dataset.tid), notes: s.value })));
+    this.el.querySelectorAll<HTMLInputElement>('[data-a=assignee]').forEach((s) => s.addEventListener('change', () => {
+      const tid = Number(s.dataset.tid);
+      const assignees = [...this.el.querySelectorAll<HTMLInputElement>(`[data-a=assignee][data-tid="${tid}"]:checked`)].map((i) => i.value);
+      void this.act({ action: 'target.update', id: this.selected, targetId: tid, assignees });
+    }));
     this.el.querySelectorAll<HTMLElement>('[data-a=tgt-del]').forEach((b) => b.addEventListener('click', () => void this.act({ action: 'target.remove', id: this.selected, targetId: Number(b.dataset.tid) })));
     this.el.querySelector('[data-a=pick]')?.addEventListener('click', () => { if (this.selected) this.o.onPickTown(this.selected); });
     const q = this.el.querySelector<HTMLInputElement>('#tm-tq');
