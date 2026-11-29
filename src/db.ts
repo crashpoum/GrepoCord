@@ -78,6 +78,9 @@ CREATE TABLE IF NOT EXISTS ai_usage (day TEXT NOT NULL, model TEXT NOT NULL, cou
 CREATE TABLE IF NOT EXISTS map_marks (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL, world TEXT NOT NULL, user_id TEXT NOT NULL, author TEXT NOT NULL,
   kind TEXT NOT NULL, color TEXT NOT NULL, width INTEGER NOT NULL, pts TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS map_marks_gw ON map_marks (guild_id, world, expires_at);
+CREATE TABLE IF NOT EXISTS map_pins (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL, world TEXT NOT NULL, user_id TEXT NOT NULL, author TEXT NOT NULL,
+  x REAL NOT NULL, y REAL NOT NULL, note TEXT NOT NULL, color TEXT NOT NULL, ops_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS map_pins_gw ON map_pins (guild_id, world);
 CREATE TABLE IF NOT EXISTS gg_keys (key_hash TEXT PRIMARY KEY, guild_id TEXT NOT NULL, user_id TEXT NOT NULL, player_id INTEGER, created_at INTEGER NOT NULL, UNIQUE (guild_id, user_id));
 CREATE TABLE IF NOT EXISTS gg_troops (guild_id TEXT NOT NULL, world TEXT NOT NULL, player_id INTEGER NOT NULL, player_name TEXT NOT NULL, user_id TEXT NOT NULL,
   ts INTEGER NOT NULL, recv_at INTEGER NOT NULL, towns_json TEXT NOT NULL, PRIMARY KEY (guild_id, world, player_id));
@@ -103,7 +106,7 @@ CREATE TABLE IF NOT EXISTS seen_members (guild_id TEXT NOT NULL, user_id TEXT NO
 `;
 
 /** Guild-scoped tables in the admin backup. Sync keys and synced data stay out (secrets / short-lived). */
-export const BACKUP_TABLES = ['guild_config', 'guild_settings', 'alliance_roles', 'feeds', 'links', 'war_sides', 'boards', 'threat_subs', 'bot_admins', 'bot_captains', 'access_grants', 'link_claims', 'announcements', 'guest_links', 'newspapers', 'map_marks'] as const;
+export const BACKUP_TABLES = ['guild_config', 'guild_settings', 'alliance_roles', 'feeds', 'links', 'war_sides', 'boards', 'threat_subs', 'bot_admins', 'bot_captains', 'access_grants', 'link_claims', 'announcements', 'guest_links', 'newspapers', 'map_marks', 'map_pins'] as const;
 
 export class Store implements FileStore {
   readonly db: DatabaseSync;
@@ -146,6 +149,41 @@ export class Store implements FileStore {
     return Number(r.changes);
   }
   purgeExpiredMarks(now: number): number { return Number(this.db.prepare('DELETE FROM map_marks WHERE expires_at <= ?').run(now).changes); }
+
+  // ---- shared map pins (persistent markers with notes; see src/web/pinsCore.ts)
+  addPin(m: { guildId: string; world: string; userId: string; author: string; x: number; y: number; note: string; color: string; opsId: string | null; createdAt: number; updatedAt: number }): number {
+    const r = this.db.prepare('INSERT INTO map_pins (guild_id, world, user_id, author, x, y, note, color, ops_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(m.guildId, m.world, m.userId, m.author, m.x, m.y, m.note, m.color, m.opsId, m.createdAt, m.updatedAt);
+    return Number(r.lastInsertRowid);
+  }
+  listPins(guildId: string, world: string): { id: number; userId: string; author: string; x: number; y: number; note: string; color: string; opsId: string | null; createdAt: number; updatedAt: number }[] {
+    const rows = this.db.prepare('SELECT * FROM map_pins WHERE guild_id = ? AND world = ? ORDER BY id').all(guildId, world) as Record<string, unknown>[];
+    return rows.map((r) => ({
+      id: Number(r.id), userId: String(r.user_id), author: String(r.author), x: Number(r.x), y: Number(r.y),
+      note: String(r.note ?? ''), color: String(r.color), opsId: r.ops_id == null || r.ops_id === '' ? null : String(r.ops_id),
+      createdAt: Number(r.created_at), updatedAt: Number(r.updated_at),
+    }));
+  }
+  countPins(guildId: string, world: string, userId?: string): number {
+    const r = userId
+      ? this.db.prepare('SELECT COUNT(*) AS n FROM map_pins WHERE guild_id = ? AND world = ? AND user_id = ?').get(guildId, world, userId)
+      : this.db.prepare('SELECT COUNT(*) AS n FROM map_pins WHERE guild_id = ? AND world = ?').get(guildId, world);
+    return Number((r as { n: number }).n);
+  }
+  updatePin(guildId: string, world: string, id: number, userId: string | null, u: { x: number; y: number; note: string; color: string; opsId: string | null; updatedAt: number }): boolean {
+    const r = userId
+      ? this.db.prepare('UPDATE map_pins SET x=?, y=?, note=?, color=?, ops_id=?, updated_at=? WHERE id=? AND guild_id=? AND world=? AND user_id=?')
+        .run(u.x, u.y, u.note, u.color, u.opsId, u.updatedAt, id, guildId, world, userId)
+      : this.db.prepare('UPDATE map_pins SET x=?, y=?, note=?, color=?, ops_id=?, updated_at=? WHERE id=? AND guild_id=? AND world=?')
+        .run(u.x, u.y, u.note, u.color, u.opsId, u.updatedAt, id, guildId, world);
+    return Number(r.changes) > 0;
+  }
+  deletePin(guildId: string, world: string, id: number, userId: string | null): boolean {
+    const r = userId
+      ? this.db.prepare('DELETE FROM map_pins WHERE id = ? AND guild_id = ? AND world = ? AND user_id = ?').run(id, guildId, world, userId)
+      : this.db.prepare('DELETE FROM map_pins WHERE id = ? AND guild_id = ? AND world = ?').run(id, guildId, world);
+    return Number(r.changes) > 0;
+  }
 
   // ---- data sync: troops (latest snapshot per player; key is stored hashed)
   upsertGgKey(k: { keyHash: string; guildId: string; userId: string; playerId: number | null; createdAt: number }): void {

@@ -321,7 +321,7 @@ describe('admin and guest HTTP routes', () => {
 
 describe('strings', () => {
   it('new web and bot strings exist in EN and GR', () => {
-    for (const k of ['tabAlerts', 'tabOps', 'tabAdmin', 'tabMini', 'tabHelp', 'alertsTitle', 'opsTitle', 'admTitle', 'heatLayer', 'townHistory', 'miniTitle', 'refreshNow', 'admVisHint', 'admFeatRuler', 'admColUnconfirmed', 'admColCaptains', 'helpTitle', 'admCapApprove', 'admNoChannels', 'admGdToken'] as const) {
+    for (const k of ['tabAlerts', 'tabOps', 'tabAdmin', 'tabMini', 'tabHelp', 'alertsTitle', 'opsTitle', 'admTitle', 'heatLayer', 'townHistory', 'miniTitle', 'refreshNow', 'admVisHint', 'admFeatRuler', 'admColUnconfirmed', 'admColCaptains', 'helpTitle', 'admCapApprove', 'admNoChannels', 'admGdToken', 'admFeatPins', 'mapExport', 'islTowns', 'pinTitle'] as const) {
       expect(WEB_STRINGS.en[k]).toBeTruthy();
       expect(WEB_STRINGS.el[k]).toBeTruthy();
       expect(WEB_STRINGS.el[k]).not.toBe(WEB_STRINGS.en[k]);

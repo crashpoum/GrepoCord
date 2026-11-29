@@ -509,3 +509,28 @@ h3 .sx-count { margin-left:6px; }
 .help-cmds > li { margin: 8px 0; }
 .help-subs { margin-top: 4px; color: var(--muted); font-size: 13px; }
 .help code { font-size: 12.5px; }
+
+.isl-pop { position:absolute; z-index:5; pointer-events:auto; background:rgba(20,16,10,.96); color:#f6ecd2; border:1px solid #b89a5c; border-radius:8px; padding:0; font-size:12px; max-height:min(320px, 50%); overflow:auto; box-shadow:0 8px 24px rgba(0,0,0,.4); }
+.isl-pop header { padding:8px 10px 6px; font-weight:700; border-bottom:1px solid #5a4a2c; position:sticky; top:0; background:rgba(20,16,10,.98); }
+.isl-list { list-style:none; margin:0; padding:0; }
+.isl-list li, .isl-side .isl-list li { display:grid; grid-template-columns:12px 1fr auto; grid-template-rows:auto auto; column-gap:8px; row-gap:1px; align-items:center; padding:6px 10px; cursor:pointer; border-bottom:1px solid rgba(184,154,92,.25); }
+.isl-list li:hover, .isl-list li.on { background:rgba(255,225,77,.12); }
+.isl-dot { width:10px; height:10px; border-radius:50%; box-shadow:0 0 0 1px rgba(0,0,0,.5); grid-row:1 / span 2; }
+.isl-nm { font-weight:700; }
+.isl-who { grid-column:2; color:#c8b88f; font-size:11px; }
+.isl-pts { grid-column:3; grid-row:1 / span 2; color:#f3ead2; font-variant-numeric:tabular-nums; }
+.isl-side .isl-list li { border-bottom:1px solid #dcc99c; }
+.mapmain canvas.pinlayer { pointer-events:none; z-index:1; }
+.pinbar { position:absolute; right:10px; top:80px; z-index:2; display:flex; flex-direction:column; align-items:flex-end; gap:4px; }
+.pinbar .dtog { width:34px; height:34px; border-radius:6px; border:1px solid #b89a5c; background:#f4ead0; color:#3b2a14; font-size:16px; line-height:1; padding:0; }
+.pinbar .dtog.on { background:#3b2a14; color:#ffd23f; }
+.pin-pop { position:absolute; z-index:6; width:min(280px, calc(100% - 16px)); background:#f4ead0; color:#3b2a14; border:1px solid #b89a5c; border-radius:8px; padding:10px; box-shadow:0 8px 24px rgba(0,0,0,.35); }
+.pin-pop textarea { width:100%; min-height:64px; resize:vertical; font:inherit; background:#fffaf0; color:#3b2a14; border:1px solid #b89a5c; border-radius:4px; padding:6px; }
+.pin-pop label, .pin-pop .muted { display:block; margin:6px 0 4px; font-size:12px; }
+.pin-pop select { width:100%; font:inherit; background:#fffaf0; border:1px solid #b89a5c; border-radius:4px; padding:4px; }
+.pin-pop .dcolors { display:flex; gap:4px; flex-wrap:wrap; margin:4px 0 8px; }
+.pin-pop .dcolors button { width:18px; height:18px; border-radius:50%; border:2px solid transparent; background:var(--c); padding:0; cursor:pointer; }
+.pin-pop .dcolors button.on { border-color:#3b2a14; }
+.pin-pop .pin-act { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+@media (max-width:760px) { .pinbar { top:auto; bottom:108px; } .isl-pop { max-height:40%; } }
+

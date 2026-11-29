@@ -207,7 +207,7 @@ export class AdminScreen {
     const chSel = (id: string, cur: string | null) => `<select id="${id}"><option value="">${esc(L('admChannelNone'))}</option>${s.channels.map((c) => `<option value="${c.id}"${c.id === cur ? ' selected' : ''}>#${esc(c.name)}</option>`).join('')}</select>${s.channels.length ? '' : `<span class="muted small">${esc(L('admNoChannels'))}</span>`}`;
     const featLabel = (f: FeatureId) => L((
       { live: 'admFeatLive', map: 'admFeatMap', mini: 'admFeatMini', troops: 'admVisTroops', alerts: 'admVisAlerts', ops: 'admVisOps', help: 'admFeatHelp',
-        draw: 'admFeatDraw', ruler: 'admFeatRuler', range: 'admFeatRange', heatmap: 'admFeatHeatmap', movements: 'admFeatMovements', refresh: 'admFeatRefresh' } as const
+        draw: 'admFeatDraw', pins: 'admFeatPins', ruler: 'admFeatRuler', range: 'admFeatRange', heatmap: 'admFeatHeatmap', movements: 'admFeatMovements', refresh: 'admFeatRefresh' } as const
     )[f]);
     const save = (a: string) => `<div class="adm-act"><button class="btn small" data-a="${a}">${esc(L('admSave'))}</button></div>`;
     const userName = (u: string, n: string | null) => `${n ? `<b>${esc(n)}</b> ` : ''}<span class="muted small mono">${esc(u)}</span>`;
@@ -242,7 +242,7 @@ export class AdminScreen {
         const group = (title: 'admVisGroupTabs' | 'admVisGroupTools', feats: FeatureId[]) =>
           `<tr class="adm-mg"><th colspan="${4 + s.roles.length + 1}">${esc(L(title))}</th></tr>${feats.map(row).join('')}`;
         const head = `<thead><tr><th>${esc(L('admVisFeature'))}</th><th>${esc(L('admColUnlinked'))}</th><th>${esc(L('admColUnconfirmed'))}</th><th>${esc(L('admColMembers'))}</th><th>${esc(L('admColCaptains'))}</th>${s.roles.map((r) => `<th><span style="color:${esc(r.color)}">@${esc(r.name)}</span></th>`).join('')}</tr></thead>`;
-        const vis = `<div class="adm-matrix-wrap"><table class="adm-matrix">${head}<tbody>${group('admVisGroupTabs', ['live', 'map', 'mini', 'troops', 'alerts', 'ops', 'help'])}${group('admVisGroupTools', ['draw', 'ruler', 'range', 'heatmap', 'movements', 'refresh'])}</tbody></table></div>
+        const vis = `<div class="adm-matrix-wrap"><table class="adm-matrix">${head}<tbody>${group('admVisGroupTabs', ['live', 'map', 'mini', 'troops', 'alerts', 'ops', 'help'])}${group('admVisGroupTools', ['draw', 'pins', 'ruler', 'range', 'heatmap', 'movements', 'refresh'])}</tbody></table></div>
           <p class="muted small">${esc(L('admVisHint'))}</p>`;
         const grants = s.grants.length ? `<table class="adm-t"><tbody>${s.grants.map((g) => `<tr class="${g.active ? '' : 'off'}"><td>${g.kind === 'role' ? '@' : '👤'} ${g.name ? esc(g.name) : `<span class="mono">${esc(g.targetId)}</span>`}</td><td>${esc(featLabel(g.scope))}</td>
           <td>${g.expiresAt === null ? esc(L('admGrantForever')) : g.active ? esc(L('admGrantUntil', { t: fmtAt(g.expiresAt / 1000, lang, undefined, now / 1000) })) : esc(L('admGrantExpired'))}</td><td><button class="btn small ghost" data-a="grantDel" data-id="${g.id}">${esc(L('admRevoke'))}</button></td></tr>`).join('')}</tbody></table>` : `<p class="muted small">${esc(L('admNone'))}</p>`;

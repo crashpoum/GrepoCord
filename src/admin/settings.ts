@@ -5,7 +5,7 @@
 import type { IncomingType } from '../web/syncFeeds.js';
 
 /** Every tab and map tool the admin can show or hide per member kind and Discord role. */
-export const FEATURES = ['live', 'map', 'mini', 'troops', 'alerts', 'ops', 'help', 'draw', 'ruler', 'range', 'heatmap', 'movements', 'refresh'] as const;
+export const FEATURES = ['live', 'map', 'mini', 'troops', 'alerts', 'ops', 'help', 'draw', 'pins', 'ruler', 'range', 'heatmap', 'movements', 'refresh'] as const;
 export type FeatureId = typeof FEATURES[number];
 export const isFeature = (s: string): s is FeatureId => (FEATURES as readonly string[]).includes(s);
 /** @deprecated Use FeatureId; kept so older grant/tab typings still compile. */
@@ -41,7 +41,7 @@ export const DEFAULT_SETTINGS: AdminSettings = {
   alerts: { channelId: null, roleId: null, minSize: 0, types: ['attack', 'conquest', 'revolt'] },
   visibility: {
     live: visOpen(), map: visOpen(), mini: visOpen(), refresh: visOpen(),
-    ruler: visOpen(), range: visOpen(), heatmap: visOpen(), movements: visOpen(), draw: visOpen(),
+    ruler: visOpen(), range: visOpen(), heatmap: visOpen(), movements: visOpen(), draw: visOpen(), pins: visOpen(),
     troops: visOpen(), alerts: visOpen(), ops: visAdmins(), help: visOpen(),
   },
   colors: { own: null, ally: null, enemy: null },

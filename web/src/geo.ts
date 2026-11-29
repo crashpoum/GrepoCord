@@ -9,6 +9,34 @@ export function townXY(ix: number, iy: number, slot: number): [number, number] {
 }
 
 /**
+ * Neat offsets from the island cell centre for n towns. Does not use official slot indexes, so occupied
+ * towns spread evenly around (or within) the island instead of clustering on leftover slot numbers.
+ */
+export function spreadIslandTowns(n: number): [number, number][] {
+  if (n <= 0) return [];
+  if (n === 1) return [[0, 0]];
+  const out: [number, number][] = [];
+  const ring = (count: number, r: number, start = -Math.PI / 2) => {
+    for (let i = 0; i < count; i++) {
+      const a = start + (i * 2 * Math.PI) / count;
+      out.push([Math.cos(a) * r, Math.sin(a) * r]);
+    }
+  };
+  if (n <= 7) { ring(n, n <= 3 ? 0.28 : 0.34); return out; }
+  const inner = n <= 14 ? 5 : 7;
+  ring(inner, 0.22);
+  ring(n - inner, 0.40, -Math.PI / 2 + Math.PI / (n - inner));
+  return out;
+}
+
+/** Town slots on an official island type, or null when it cannot be derived (rocks / unknown). Farming villages are not counted. */
+export function islandSlots(type: number): number | null {
+  if ((type >= 1 && type <= 10) || (type >= 37 && type <= 46)) return 20;
+  if ((type >= 11 && type <= 16) || (type >= 47 && type <= 60)) return 7;
+  return null;
+}
+
+/**
  * Owner at time t: replay backwards from today's owner. The old owner of the first conquest after t owned it at t
  * (alliance as recorded in that conquest); with no later conquest the current owner stands.
  */

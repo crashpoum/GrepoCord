@@ -7,6 +7,7 @@ import type { LiveView, LiveCommand, MapPayload } from '../../src/web/types.js';
 import { MapView } from './map.js';
 import { LiveScreen } from './liveView.js';
 import { DrawLayer } from './draw.js';
+import { PinLayer } from './pinLayer.js';
 import { TroopsScreen, type TroopsView } from './troops.js';
 import { AlertsScreen } from './alerts.js';
 import { OpsScreen } from './ops.js';
@@ -20,7 +21,7 @@ import type { TownPanel } from '../../src/web/townPanel.js';
 
 declare global { interface Window { __GC?: { clientId: string; oauth: boolean; lang: WebLang } } }
 interface Me { user: string | null; guildId: string; guild: string | null; world: string | null; lang: WebLang; me: number | null; exp: number; units: Record<string, string>; error: string | null;
-  tabs?: { live?: boolean; map?: boolean; mini?: boolean; troops?: boolean; alerts?: boolean; ops?: boolean; help?: boolean; admin?: boolean; guest?: boolean; owner?: boolean; captain?: boolean; draw?: boolean; ruler?: boolean; range?: boolean; heatmap?: boolean; movements?: boolean; refresh?: boolean; link?: string }; colors?: { own: string | null; ally: string | null; enemy: string | null }; planner?: { windowMin: number; timezone: string } }
+  tabs?: { live?: boolean; map?: boolean; mini?: boolean; troops?: boolean; alerts?: boolean; ops?: boolean; help?: boolean; admin?: boolean; guest?: boolean; owner?: boolean; captain?: boolean; draw?: boolean; pins?: boolean; ruler?: boolean; range?: boolean; heatmap?: boolean; movements?: boolean; refresh?: boolean; link?: string }; colors?: { own: string | null; ally: string | null; enemy: string | null }; planner?: { windowMin: number; timezone: string } }
 
 const cfg = window.__GC ?? { clientId: '', oauth: false, lang: 'en' as WebLang };
 const app = document.getElementById('app')!;
@@ -107,6 +108,7 @@ let liveTimer: number | undefined;
 let tickTimer: number | undefined;
 let mapView: MapView | null = null;
 let drawLayer: DrawLayer | null = null;
+let pinLayer: PinLayer | null = null;
 let lastLive: LiveView | null = null;
 let liveFilter: 'all' | 'in' | 'out' = 'all';
 let feedAt = 0;
@@ -152,7 +154,7 @@ function switchTab(t: Tab) {
   if (!tabs().includes(t)) t = tabs()[0] ?? 'live';
   tab = t;
   if (!inActivity) history.replaceState(null, '', `/${t}`);
-  drawLayer?.destroy(); drawLayer = null; mapView?.destroy(); mapView = null;
+  drawLayer?.destroy(); drawLayer = null; pinLayer?.destroy(); pinLayer = null; mapView?.destroy(); mapView = null;
   liveScreen?.destroy(); liveScreen = null;
   troopsScreen?.destroy(); troopsScreen = null;
   feedScreen?.destroy(); feedScreen = null;
@@ -213,7 +215,9 @@ async function startMap() {
       townInfo: f?.guest ? undefined : (id) => api<TownPanel>(`/api/town?id=${id}`).catch(() => null),
       features: { ruler: f?.ruler !== false, range: f?.range !== false, heatmap: f?.heatmap !== false, movements: f?.movements !== false } });
     drawLayer?.destroy();
+    pinLayer?.destroy();
     drawLayer = new DrawLayer(mapView, v.querySelector('.mapmain')!, { L, esc, get: (p) => apiRes(p, 'no-store'), post: apiPost });
+    pinLayer = f?.pins === false ? null : new PinLayer(mapView, v.querySelector('.mapmain')!, { L, esc, get: (p) => apiRes(p, 'no-store'), post: apiPost });
     (window as unknown as { __gcDraw?: DrawLayer }).__gcDraw = drawLayer;
     (window as unknown as { __gcMap?: MapView }).__gcMap = mapView;
     const needLive = !f?.guest && (f?.movements !== false || f?.heatmap !== false || f?.live !== false || f?.mini !== false);
@@ -316,7 +320,7 @@ async function boot() {
     loop();
     document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (tab === 'live' || tab === 'mini') void pollLive(); if (tab === 'troops') void pollTroops(); if (tab === 'alerts' || tab === 'ops') void pollFeed(); });
     // ONE 1 s timer for every countdown/clock on screen.
-    tickTimer = window.setInterval(() => { if (document.hidden) return; liveScreen?.tick(); troopsScreen?.tick(); feedScreen?.tick(); miniScreen?.tick(); if (tab === 'map') drawLayer?.maybePoll(); }, 1000);
+    tickTimer = window.setInterval(() => { if (document.hidden) return; liveScreen?.tick(); troopsScreen?.tick(); feedScreen?.tick(); miniScreen?.tick(); if (tab === 'map') { drawLayer?.maybePoll(); pinLayer?.maybePoll(); } }, 1000);
     window.addEventListener('beforeunload', () => { clearTimeout(liveTimer); clearInterval(tickTimer); });
   } catch (e) { fail(e); }
 }

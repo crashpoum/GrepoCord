@@ -6,7 +6,7 @@ import { mapSides, buildMapPayload } from '../src/web/mapData.js';
 import { encodeIslands, parseIslands, townBox, IslandCache } from '../src/web/islands.js';
 import { pollInterval, problemOf } from '../src/web/live.js';
 import { config } from '../src/config.js';
-import { SIDE_COLOR, sideOf, decodeIslands, islandClass, Grid, oceanOf } from '../web/src/geo.js';
+import { SIDE_COLOR, sideOf, decodeIslands, islandClass, islandSlots, spreadIslandTowns, townXY, Grid, oceanOf } from '../web/src/geo.js';
 import { filterCommands, groupRows, targetCards, fmtCountdown, type Filters } from '../web/src/liveView.js';
 import { cmdKind, unitDef, UNIT_IDS, unitIcon, typeIcon, gp, gpUnit, GP_POS, GP_CMD_ORDER, GP_UNITS_VERSION } from '../web/src/icons.js';
 import { emptyFilters, parseViews, createView, renameView, closeView, updateActive, selectView, activeView, initialViews, loadViews, saveViews, storageKey, DEFAULT_ID } from '../web/src/views.js';
@@ -280,5 +280,29 @@ describe('official Grepolis icons (runtime, with own fallback)', () => {
     expect(seen.filter((u) => u.includes('unit_overview'))).toHaveLength(GP_CMD_FILES.length);
     expect(cm?.type).toBe('image/png');
     expect(await new GpCdn(f, () => 0, '').get('units')).toBeNull(); // disabled
+  });
+});
+
+describe('island town layout', () => {
+  it('spreads towns evenly without using official slot indexes', () => {
+    expect(spreadIslandTowns(0)).toEqual([]);
+    expect(spreadIslandTowns(1)).toEqual([[0, 0]]);
+    const seven = spreadIslandTowns(7);
+    expect(seven).toHaveLength(7);
+    const radii = seven.map(([x, y]) => Math.hypot(x, y));
+    expect(Math.max(...radii) - Math.min(...radii)).toBeLessThan(1e-9);
+    expect(Math.max(...radii)).toBeLessThan(0.5);
+    const twenty = spreadIslandTowns(20);
+    expect(twenty).toHaveLength(20);
+    expect(Math.max(...twenty.map(([x, y]) => Math.hypot(x, y)))).toBeLessThan(0.5);
+    // Slot 0 and slot 19 would sit at very different radii in townXY; packed layout does not follow that.
+    const [sx, sy] = townXY(0, 0, 0), [bx, by] = townXY(0, 0, 19);
+    expect(Math.hypot(sx - 0.5, sy - 0.5)).not.toBeCloseTo(Math.hypot(bx - 0.5, by - 0.5), 3);
+    expect(islandSlots(1)).toBe(20);
+    expect(islandSlots(12)).toBe(7);
+    expect(islandSlots(20)).toBeNull();
+    expect(islandSlots(40)).toBe(20);
+    expect(islandSlots(50)).toBe(7);
+    expect(islandSlots(0)).toBeNull();
   });
 });

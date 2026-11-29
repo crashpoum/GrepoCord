@@ -11,7 +11,7 @@ import type { TownPanel } from '../../src/web/townPanel.js';
 import { fmtAt, typeChip, unitsAny } from './ui.js';
 import { fallbackSpeeds, fmtHms, mapRangeRadius, mapTownTravel, parseMapQuery, RULER_UNIT_ORDER, type MapSpeeds, type TravelMods } from '../../src/web/travel.js';
 import { injectSprite, loadOfficialIcons, unitIcon } from './icons.js';
-import { allianceColor, decodeIslands, Grid, ISLAND_R, islandClass, islandShape, oceanOf, ownerAtTime, SIDE_COLOR, sideOf, townXY, type Hist, type Islands, type Side } from './geo.js';
+import { allianceColor, decodeIslands, Grid, ISLAND_R, islandClass, islandShape, islandSlots, oceanOf, ownerAtTime, SIDE_COLOR, sideOf, spreadIslandTowns, type Hist, type Islands, type Side } from './geo.js';
 
 export type MapFeatures = { ruler?: boolean; range?: boolean; heatmap?: boolean; movements?: boolean };
 interface Opts { L: (k: WebKey, v?: Record<string, string | number>) => string; esc: (s: unknown) => string; lang: WebLang; me: number | null; onWantCommands: (on: boolean) => void; islands: ArrayBuffer | null;
@@ -72,16 +72,37 @@ export class MapView {
   private tilesInView = 0;
   private pointers = new Map<number, { x: number; y: number }>();
   private labelsA: { id: number; x: number; y: number; n: number }[] = [];
+  private islTowns = new Map<string, Town[]>();
+  private islType = new Map<string, number>();
+  private islandSel: { ix: number; iy: number } | null = null;
+  private islPop!: HTMLElement;
+  private islPinned = false;
+  private islHide: number | null = null;
+  clickExtra: ((sx: number, sy: number) => boolean) | null = null;
+  private afterFns: Array<() => void> = [];
+  addAfterPaint(fn: () => void) { this.afterFns.push(fn); }
   private perf: number[] = [];
 
   constructor(private root: HTMLElement, private data: MapPayload, private o: Opts) {
     for (const [id, name, a] of data.players) this.players.set(id, { name, a });
     for (const [id, name, points, towns] of data.alliances) this.alliances.set(id, { name, points, towns });
-    for (const [id, ix, iy, slot, p, pts, name] of data.towns) {
-      const [x, y] = townXY(ix, iy, slot);
-      const tw = { id, x, y, p, pts, name, ix, iy };
-      this.townGrid.add(this.towns.length, x, y);
-      this.towns.push(tw); this.townById.set(id, tw);
+    const buckets = new Map<string, Town[]>();
+    for (const [id, ix, iy, _slot, p, pts, name] of data.towns) {
+      const tw: Town = { id, x: ix + 0.5, y: iy + 0.5, p, pts, name, ix, iy };
+      const k = `${ix},${iy}`;
+      const b = buckets.get(k); if (b) b.push(tw); else buckets.set(k, [tw]);
+    }
+    for (const [k, list] of buckets) {
+      list.sort((a, b) => b.pts - a.pts || a.name.localeCompare(b.name) || a.id - b.id);
+      const offs = spreadIslandTowns(list.length);
+      const placed: Town[] = [];
+      for (let i = 0; i < list.length; i++) {
+        const tw = list[i];
+        tw.x = tw.ix + 0.5 + offs[i][0]; tw.y = tw.iy + 0.5 + offs[i][1];
+        this.townGrid.add(this.towns.length, tw.x, tw.y);
+        this.towns.push(tw); this.townById.set(tw.id, tw); placed.push(tw);
+      }
+      this.islTowns.set(k, placed);
     }
     for (const [time, town, nP, oP, nA, oA] of data.conquests) {
       let h = this.hist.get(town);
@@ -89,7 +110,7 @@ export class MapView {
       h.push({ time, newP: nP, oldP: oP, newA: nA, oldA: oA });
     }
     this.isl = o.islands ? decodeIslands(o.islands) : null;
-    if (this.isl) for (let i = 0; i < this.isl.n; i++) this.islGrid.add(i, this.isl.xs[i], this.isl.ys[i]);
+    if (this.isl) for (let i = 0; i < this.isl.n; i++) { this.islGrid.add(i, this.isl.xs[i], this.isl.ys[i]); this.islType.set(`${this.isl.xs[i]},${this.isl.ys[i]}`, this.isl.types[i]); }
     const nowS = Math.floor(data.generatedAt / 1000);
     this.tMax = nowS; this.t = nowS;
     this.tMin = data.conquests.length ? Math.min(data.conquests[0][0], nowS - DAY) : nowS - 30 * DAY;
@@ -107,14 +128,16 @@ export class MapView {
         <div class="searchbox"><input type="search" placeholder="${esc(L('mapSearchPlaceholder'))}" autocomplete="off"><ul class="sugg" hidden></ul></div>
         ${o.features?.ruler === false ? '' : `<button class="gbtn" data-ruler title="${esc(L('mapRulerHint'))}">📏 ${esc(L('mapRuler'))}</button>`}
         <button class="gbtn" data-hl-clear hidden>✕ ${esc(L('mapHighlightClear'))}</button>
+        <button class="gbtn" data-export title="${esc(L('mapExport'))}">⤓ ${esc(L('mapExport'))}</button>
         <button class="gbtn side-toggle">☰ ${esc(L('legend'))}</button></div>
+      <div class="isl-pop" hidden></div>
       <div class="zoom"><button data-z="1">+</button><button data-z="-1">−</button></div>
       <div class="overlay"><button class="gbtn" data-play>▶ ${esc(L('play'))}</button><input type="range" min="0" max="1000" value="1000"><span class="when"></span>
         <button class="gbtn" data-now>${esc(L('now'))}</button>
         <select data-win><option value="1">${esc(L('day1'))}</option><option value="7" selected>${esc(L('day7'))}</option><option value="30">${esc(L('day30'))}</option></select></div>
       </div><div class="mapside"></div></div>`;
     const q = <T extends Element>(s: string) => root.querySelector<T>(s)!;
-    this.canvas = q('canvas'); this.c = this.canvas.getContext('2d', { alpha: false })!;
+    this.canvas = q('canvas'); this.c = this.canvas.getContext('2d', { alpha: false })!; this.islPop = q('.isl-pop');
     this.tip = q('.tip'); this.side = q('.mapside'); this.slider = q('input[type=range]'); this.whenEl = q('.when'); this.playBtn = q('[data-play]'); this.sugg = q('.sugg');
     this.bind();
     this.ro = new ResizeObserver(() => this.resize());
@@ -325,11 +348,14 @@ export class MapView {
     for (const i of visible) {
       const tw = this.towns[i];
       const own = hl || this.o.me ? this.ownerAt(tw) : null;
+      const side = this.sideOfTown(tw);
       if (this.o.me && own && own.p === this.o.me) ring(tw, '#ffe14d', 2.5, 1.5);
+      else if (side === 'own' || side === 'ally') ring(tw, SIDE_COLOR[side], 2.8, 1.6);
       if (hl && ((hl.kind === 'o' && oceanOf(tw.ix, tw.iy) === hl.id) || (own && ((hl.kind === 'a' && own.a === hl.id) || (hl.kind === 'p' && own.p === hl.id) || (hl.kind === 't' && tw.id === hl.id))))) ring(tw, '#ffffff', 4, 2);
       if (this.showTargets && this.targets.has(tw.id)) ring(tw, '#ff9f1a', 5 + Math.min(6, this.targets.get(tw.id)!), 2.5);
       if (this.selected === tw.id) ring(tw, '#ffffff', 7, 1.5);
     }
+    if (sc >= 22) this.paintIslandBadges(wx0, wy0, wx1, wy1);
     // 5. conquests in the replay window
     const from = this.t - this.windowDays * DAY;
     const recent = this.recentConquests(from);
@@ -404,6 +430,7 @@ export class MapView {
     this.perf.push(performance.now() - t0);
     if (this.perf.length > 240) this.perf.shift();
     this.afterPaint?.();
+    for (const f of this.afterFns) f();
     if (missing) this.draw(); // more tiles to render next frame
   }
   /** Show arbitrary (already escaped) tooltip HTML at a screen point. */
@@ -431,13 +458,13 @@ export class MapView {
       c.textAlign = 'start';
       return;
     }
-    if (sc < 16) return;
-    const max = 350;
-    c.font = `600 ${sc >= 40 ? 12 : 11}px system-ui, sans-serif`; c.textAlign = 'center';
+    if (sc < 18) return; // hide town-name clutter when zoomed out
+    const max = 400;
+    c.font = `600 ${sc >= 36 ? 12 : 11}px system-ui, sans-serif`; c.textAlign = 'center';
     let n = 0;
     const boxes: [number, number, number, number][] = [];
-    // Targets and big towns first; a label that would overlap one already drawn is skipped.
-    const order = visible.filter((i) => sc >= 26 || this.towns[i].pts >= 6000 || this.targets.has(this.towns[i].id))
+    // All towns when close; at mid zoom prefer targets and larger towns first. Overlapping labels are skipped.
+    const order = visible.filter((i) => sc >= 22 || this.towns[i].pts >= 4000 || this.targets.has(this.towns[i].id))
       .sort((a, b) => (this.targets.has(this.towns[b].id) ? 1e6 : 0) + this.towns[b].pts - (this.targets.has(this.towns[a].id) ? 1e6 : 0) - this.towns[a].pts);
     for (const i of order) {
       const tw = this.towns[i];
@@ -448,11 +475,13 @@ export class MapView {
       boxes.push([sx - bw, ly - 7, sx + bw, ly + 7]);
       c.strokeStyle = 'rgba(0,0,0,.8)'; c.lineWidth = 3; c.strokeText(tw.name, sx, sy - r - 8);
       c.fillStyle = '#fff'; c.fillText(tw.name, sx, sy - r - 8);
-      if (sc >= 40 && tw.p) {
-        const pn = this.players.get(tw.p)?.name ?? '', py = sy + r + 9, pw = c.measureText(pn).width / 2 + 2;
+      if (sc >= 28) {
+        const own = this.ownerAt(tw);
+        const extra = sc >= 36 && own.p ? `${this.players.get(own.p)?.name ?? ''} · ${tw.pts.toLocaleString()}` : tw.pts.toLocaleString();
+        const py = sy + r + 9, pw = c.measureText(extra).width / 2 + 2;
         if (!boxes.some(([x0, y0, x1, y1]) => sx + pw > x0 && sx - pw < x1 && py + 7 > y0 && py - 7 < y1)) {
           boxes.push([sx - pw, py - 7, sx + pw, py + 7]);
-          c.font = '11px system-ui, sans-serif'; c.strokeText(pn, sx, py); c.fillStyle = '#ffe9b0'; c.fillText(pn, sx, py); c.font = '600 12px system-ui, sans-serif';
+          c.font = '11px system-ui, sans-serif'; c.strokeText(extra, sx, py); c.fillStyle = '#ffe9b0'; c.fillText(extra, sx, py); c.font = `600 ${sc >= 36 ? 12 : 11}px system-ui, sans-serif`;
         }
       }
     }
@@ -595,7 +624,7 @@ export class MapView {
   // ------------------------------------------------------------ side panel (legend, layers, details, conquests)
   private sideKey = '';
   private renderSide(recent: MapPayload['conquests']) {
-    const key = `${this.mode}|${this.t}|${this.windowDays}|${recent.length}|${this.showCmds}|${this.showTargets}|${this.showLabels}|${this.showHeat}|${this.selected}|${this.targets.size}|${this.rulerMode}|${this.rulerA}|${this.rulerB}|${this.rangePick}|${this.rangeOrigin}|${this.rangeUnit}|${this.rangeMin}|${JSON.stringify(this.mods)}`;
+    const key = `${this.mode}|${this.t}|${this.windowDays}|${recent.length}|${this.showCmds}|${this.showTargets}|${this.showLabels}|${this.showHeat}|${this.selected}|${this.islandSel?.ix ?? ''}|${this.islandSel?.iy ?? ''}|${this.targets.size}|${this.rulerMode}|${this.rulerA}|${this.rulerB}|${this.rangePick}|${this.rangeOrigin}|${this.rangeUnit}|${this.rangeMin}|${JSON.stringify(this.mods)}`;
     if (key === this.sideKey) return;
     this.sideKey = key;
     const { L, esc } = this.o;
@@ -609,6 +638,7 @@ export class MapView {
     const src = (s as { source?: string }).source ?? 'set';
     const sel = this.selected !== null ? this.townById.get(this.selected) : undefined;
     let details = '';
+    if (this.islandSel) details += this.islandSideHtml(this.islandSel.ix, this.islandSel.iy);
     if (sel) {
       const own = this.ownerAt(sel);
       const nIn = this.targets.get(sel.id) ?? 0;
@@ -642,6 +672,7 @@ export class MapView {
       this.o.onWantCommands(this.wantsCommands()); this.sideKey = ''; this.draw();
     }));
     this.side.querySelector('[data-close]')?.addEventListener('click', () => { this.selected = null; this.sideKey = ''; this.draw(); });
+    this.side.querySelector('[data-iclose]')?.addEventListener('click', () => { this.islandSel = null; this.sideKey = ''; this.draw(); });
     this.bindTools();
     this.side.querySelectorAll<HTMLElement>('[data-town]').forEach((li) => li.addEventListener('click', () => this.focusTown(Number(li.dataset.town))));
     this.drawChart();
@@ -822,7 +853,145 @@ export class MapView {
     this.highlight = { kind, id }; if (clr) clr.hidden = false;
     this.centerOn((tw) => (kind === 'a' ? this.allianceOf(tw.p) === id : tw.p === id));
   }
+
+  private islandKey(ix: number, iy: number) { return `${ix},${iy}`; }
+  islandInfo(ix: number, iy: number) {
+    const towns = this.islTowns.get(this.islandKey(ix, iy)) ?? [];
+    const type = this.islType.get(this.islandKey(ix, iy));
+    const slots = type != null ? islandSlots(type) : null;
+    const free = slots != null ? Math.max(0, slots - towns.length) : null;
+    return { ix, iy, type: type ?? null, towns, slots, free };
+  }
+  private paintIslandBadges(wx0: number, wy0: number, wx1: number, wy1: number) {
+    const c = this.c, sc = this.view.scale;
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.font = `600 ${sc >= 32 ? 11 : 10}px system-ui, sans-serif`;
+    const seen = new Set<string>();
+    this.townGrid.each(wx0 - 1, wy0 - 1, wx1 + 1, wy1 + 1, (i) => {
+      const tw = this.towns[i], k = this.islandKey(tw.ix, tw.iy);
+      if (seen.has(k)) return; seen.add(k);
+      const info = this.islandInfo(tw.ix, tw.iy);
+      if (info.free == null) return;
+      const [sx, sy] = this.toScreen(tw.ix + 0.5, tw.iy + 0.5);
+      const label = this.o.L('islFree', { n: info.free });
+      c.fillStyle = 'rgba(12, 22, 32, .72)';
+      const w = c.measureText(label).width + 10;
+      c.beginPath(); if (typeof c.roundRect === 'function') c.roundRect(sx - w / 2, sy - 28, w, 16, 8); else c.rect(sx - w / 2, sy - 28, w, 16); c.fill();
+      c.fillStyle = '#dbe8f4'; c.fillText(label, sx, sy - 20);
+    });
+    // empty town-islands (all slots free) that we know from the official list
+    if (this.isl && sc >= 26) {
+      for (let i = 0; i < this.isl.n; i++) {
+        const ix = this.isl.xs[i], iy = this.isl.ys[i];
+        if (ix < wx0 - 1 || ix > wx1 + 1 || iy < wy0 - 1 || iy > wy1 + 1) continue;
+        const k = this.islandKey(ix, iy);
+        if (seen.has(k)) continue;
+        const slots = islandSlots(this.isl.types[i]);
+        if (slots == null) continue;
+        const [sx, sy] = this.toScreen(ix + 0.5, iy + 0.5);
+        const label = this.o.L('islFree', { n: slots });
+        c.fillStyle = 'rgba(12, 22, 32, .72)';
+        const w = c.measureText(label).width + 10;
+        c.beginPath(); if (typeof c.roundRect === 'function') c.roundRect(sx - w / 2, sy - 8, w, 16, 8); else c.rect(sx - w / 2, sy - 8, w, 16); c.fill();
+        c.fillStyle = '#dbe8f4'; c.fillText(label, sx, sy);
+      }
+    }
+    c.textAlign = 'start';
+  }
+  private islandRowsHtml(info: ReturnType<MapView['islandInfo']>) {
+    const { L, esc } = this.o;
+    if (!info.towns.length) return `<p class="muted small">${esc(L('islEmpty'))}</p>`;
+    return `<ul class="isl-list">${info.towns.map((tw) => {
+      const own = this.ownerAt(tw);
+      const pl = own.p ? this.players.get(own.p)?.name ?? `#${own.p}` : L('ghost');
+      const al = own.a ? this.alliances.get(own.a)?.name ?? `#${own.a}` : L('noAlliance');
+      const col = this.colorFor(own.p, own.a);
+      const on = this.selected === tw.id ? ' class="on"' : '';
+      return `<li data-town="${tw.id}"${on}><i class="isl-dot" style="background:${col}"></i><span class="isl-nm">${esc(tw.name)}</span><span class="isl-who">${esc(pl)} · ${esc(al)}</span><span class="isl-pts">${tw.pts.toLocaleString()}</span></li>`;
+    }).join('')}</ul>`;
+  }
+  private islandHead(info: ReturnType<MapView['islandInfo']>) {
+    const { L, esc } = this.o;
+    const free = info.free != null ? L('islFree', { n: info.free }) : L('islFreeUnknown');
+    return `${esc(L('island'))} ${info.ix}|${info.iy} · ${esc(L('ocean'))} ${String(oceanOf(info.ix, info.iy)).padStart(2, '0')} · ${esc(free)}`;
+  }
+  private islandSideHtml(ix: number, iy: number) {
+    const { L, esc } = this.o;
+    const info = this.islandInfo(ix, iy);
+    return `<section class="det isl-side"><h3>${esc(L('islTowns'))} <button class="x" data-iclose title="${esc(L('islClose'))}">×</button></h3>
+      <p class="muted small">${this.islandHead(info)}</p>${this.islandRowsHtml(info)}</section>`;
+  }
+  private showIslandPop(info: { ix: number; iy: number }, x: number, y: number, pin: boolean) {
+    this.cancelIslandHide();
+    const full = this.islandInfo(info.ix, info.iy);
+    this.islPop.innerHTML = `<header>${this.islandHead(full)}</header>${this.islandRowsHtml(full)}`;
+    this.islPop.hidden = false;
+    this.islPinned = pin;
+    const pad = 12, w = Math.min(280, this.w - 16);
+    this.islPop.style.width = `${w}px`;
+    this.islPop.style.left = `${Math.min(Math.max(8, x + 14), this.w - w - 8)}px`;
+    this.islPop.style.top = `${Math.min(Math.max(8, y + 14), this.h - 120)}px`;
+    this.islPop.querySelectorAll<HTMLElement>('[data-town]').forEach((li) => li.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.focusTown(Number(li.dataset.town));
+      this.islandSel = { ix: full.ix, iy: full.iy };
+      this.root.querySelector('.mapwrap')!.classList.add('side-open');
+      this.hideIslandPop(true);
+    }));
+  }
+  private cancelIslandHide() { if (this.islHide != null) { clearTimeout(this.islHide); this.islHide = null; } }
+  private hideIslandPop(force: boolean) {
+    if (this.islPinned && !force) return;
+    this.cancelIslandHide();
+    const go = () => { this.islPop.hidden = true; this.islPinned = false; this.islPop.innerHTML = ''; };
+    if (force) go(); else this.islHide = window.setTimeout(go, 280);
+  }
+  openIsland(ix: number, iy: number) {
+    this.islandSel = { ix, iy }; this.selected = null; this.sideKey = '';
+    this.root.querySelector('.mapwrap')!.classList.add('side-open');
+    if (this.view.scale < 18) {
+      this.view.cx = ix + 0.5; this.view.cy = iy + 0.5;
+      this.view.scale = Math.max(this.view.scale, 24);
+    }
+    this.draw();
+  }
+  hitIsland(sx: number, sy: number): { ix: number; iy: number } | null {
+    const [wx, wy] = this.toWorld(sx, sy);
+    let bestIx = -1, bestIy = -1, bd = 0.62 * 0.62;
+    const consider = (ix: number, iy: number) => {
+      const d = (wx - (ix + 0.5)) ** 2 + (wy - (iy + 0.5)) ** 2;
+      if (d < bd) { bd = d; bestIx = ix; bestIy = iy; }
+    };
+    if (this.isl) this.islGrid.each(wx - 1, wy - 1, wx + 1, wy + 1, (i) => consider(this.isl!.xs[i], this.isl!.ys[i]));
+    for (const k of this.islTowns.keys()) { const [ix, iy] = k.split(',').map(Number); consider(ix, iy); }
+    if (bestIx < 0) return null;
+    const info = this.islandInfo(bestIx, bestIy);
+    if (!info.towns.length && info.slots == null) return null;
+    return { ix: bestIx, iy: bestIy };
+  }
+  overlayCanvases(): HTMLCanvasElement[] {
+    return [...this.root.querySelectorAll<HTMLCanvasElement>('canvas.drawlayer, canvas.pinlayer')];
+  }
+  exportPng() {
+    const overlays = this.overlayCanvases();
+    const out = document.createElement('canvas');
+    out.width = this.canvas.width; out.height = this.canvas.height;
+    const c = out.getContext('2d');
+    if (!c) return;
+    c.drawImage(this.canvas, 0, 0);
+    for (const o of overlays) if (o.width && o.height) c.drawImage(o, 0, 0, out.width, out.height);
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    out.toBlob((b) => {
+      if (!b) return;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(b);
+      a.download = `map-${stamp}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    }, 'image/png');
+  }
   private hit(sx: number, sy: number): Town | null {
+
     const [wx, wy] = this.toWorld(sx, sy);
     const rad = 12 / this.view.scale;
     let best: Town | null = null, bd = 12 * 12;
@@ -901,6 +1070,7 @@ export class MapView {
     });
     this.root.querySelector('.side-toggle')!.addEventListener('click', () => this.root.querySelector('.mapwrap')!.classList.toggle('side-open'));
     this.root.querySelectorAll<HTMLButtonElement>('[data-z]').forEach((b) => b.addEventListener('click', () => this.zoomAt(this.w / 2, this.h / 2, Number(b.dataset.z) > 0 ? 1.6 : 1 / 1.6)));
+    this.root.querySelector('[data-export]')?.addEventListener('click', () => this.exportPng());
     this.slider.addEventListener('input', () => this.setT(this.tMin + (Number(this.slider.value) / 1000) * (this.tMax - this.tMin)));
     this.root.querySelector('[data-now]')!.addEventListener('click', () => { this.stop(); this.setT(this.tMax); });
     this.root.querySelector<HTMLSelectElement>('[data-win]')!.addEventListener('change', (e) => { this.windowDays = Number((e.target as HTMLSelectElement).value); this.sideKey = ''; this.draw(); });
@@ -928,22 +1098,50 @@ export class MapView {
         this.view.cx = drag.cx - (e.offsetX - drag.x) / this.view.scale; this.view.cy = drag.cy - (e.offsetY - drag.y) / this.view.scale; this.tip.style.display = 'none'; return this.draw();
       }
       hover = { x: e.offsetX, y: e.offsetY };
-      if (!hoverRaf) hoverRaf = requestAnimationFrame(() => { hoverRaf = 0; if (!hover) return; const ex = this.hoverExtra?.(hover.x, hover.y); if (ex) return this.tipHtml(ex, hover.x, hover.y); const tw = this.hit(hover.x, hover.y); if (tw) return this.showTip(tw, hover.x, hover.y); const ac = this.hitArrow(hover.x, hover.y); if (ac) return this.showArrowTip(ac, hover.x, hover.y); this.tip.style.display = 'none'; });
+      if (!hoverRaf) hoverRaf = requestAnimationFrame(() => {
+        hoverRaf = 0; if (!hover) return;
+        const ex = this.hoverExtra?.(hover.x, hover.y);
+        if (ex) { this.hideIslandPop(false); return this.tipHtml(ex, hover.x, hover.y); }
+        if (this.view.scale < 22) {
+          const isl = this.hitIsland(hover.x, hover.y);
+          if (isl) { this.tip.style.display = 'none'; return this.showIslandPop(isl, hover.x, hover.y, false); }
+        } else {
+          const tw = this.hit(hover.x, hover.y);
+          if (tw) { this.hideIslandPop(false); return this.showTip(tw, hover.x, hover.y); }
+          const isl = this.hitIsland(hover.x, hover.y);
+          if (isl) { this.tip.style.display = 'none'; return this.showIslandPop(isl, hover.x, hover.y, false); }
+        }
+        const ac = this.hitArrow(hover.x, hover.y);
+        if (ac) { this.hideIslandPop(false); return this.showArrowTip(ac, hover.x, hover.y); }
+        this.tip.style.display = 'none'; this.hideIslandPop(false);
+      });
     });
     const up = (e: PointerEvent) => {
       if (drag && !drag.moved && this.pointers.size === 1) {
-        const tw = this.hit(e.offsetX, e.offsetY);
-        if (tw && this.rangePick) { this.rangeOrigin = tw.id; this.rangePick = false; this.sideKey = ''; this.root.querySelector('.mapwrap')!.classList.add('side-open'); this.draw(); }
-        else if (tw && this.rulerMode) {
-          if (this.rulerA === null || this.rulerA === tw.id) this.rulerA = tw.id;
-          else this.rulerB = tw.id;
-          this.sideKey = ''; this.root.querySelector('.mapwrap')!.classList.add('side-open'); this.draw();
-        } else { this.selected = tw ? tw.id : null; this.sideKey = ''; if (tw) this.root.querySelector('.mapwrap')!.classList.add('side-open'); this.draw(); }
+        if (this.clickExtra?.(e.offsetX, e.offsetY)) { /* overlay handled it */ }
+        else {
+          const tw = this.hit(e.offsetX, e.offsetY);
+          if (tw && this.rangePick) { this.rangeOrigin = tw.id; this.rangePick = false; this.sideKey = ''; this.root.querySelector('.mapwrap')!.classList.add('side-open'); this.draw(); }
+          else if (tw && this.rulerMode) {
+            if (this.rulerA === null || this.rulerA === tw.id) this.rulerA = tw.id;
+            else this.rulerB = tw.id;
+            this.sideKey = ''; this.root.querySelector('.mapwrap')!.classList.add('side-open'); this.draw();
+          } else if (tw && this.view.scale >= 22) {
+            this.selected = tw.id; this.islandSel = { ix: tw.ix, iy: tw.iy }; this.sideKey = '';
+            this.root.querySelector('.mapwrap')!.classList.add('side-open'); this.hideIslandPop(true); this.draw();
+          } else {
+            const isl = this.hitIsland(e.offsetX, e.offsetY);
+            if (isl) { this.openIsland(isl.ix, isl.iy); this.showIslandPop(isl, e.offsetX, e.offsetY, true); }
+            else { this.selected = tw ? tw.id : null; this.islandSel = tw ? { ix: tw.ix, iy: tw.iy } : null; this.sideKey = ''; if (tw) this.root.querySelector('.mapwrap')!.classList.add('side-open'); this.hideIslandPop(true); this.draw(); }
+          }
+        }
       }
       this.pointers.delete(e.pointerId); if (this.pointers.size < 2) pinch = null; if (!this.pointers.size) drag = null;
     };
     cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
-    cv.addEventListener('pointerleave', () => { hover = null; this.tip.style.display = 'none'; });
+    cv.addEventListener('pointerleave', () => { hover = null; this.tip.style.display = 'none'; this.hideIslandPop(false); });
+    this.islPop.addEventListener('pointerenter', () => this.cancelIslandHide());
+    this.islPop.addEventListener('pointerleave', () => this.hideIslandPop(false));
     cv.addEventListener('wheel', (e) => { e.preventDefault(); this.zoomAt(e.offsetX, e.offsetY, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
   }
   private stop() { clearInterval(this.playing); this.playing = undefined; this.playBtn.textContent = `▶ ${this.o.L('play')}`; }

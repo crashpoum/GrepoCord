@@ -26,6 +26,9 @@ import { getWorldInfo } from '../data/worldInfo.js';
 import { IslandCache } from './islands.js';
 import { GpCdn } from './gpcdn.js';
 import { MarksService, type MarksResult } from './marks.js';
+import { PinsService, type PinsResult } from './pins.js';
+import type { PinOp } from './pinsCore.js';
+import type { SyncOp } from './syncFeeds.js';
 import { GgService, ggCorsHeaders, ggSend, readGgBody } from './ggTroops.js';
 import { mapSides } from './mapData.js';
 import { unitName } from '../bot/warPoster.js';
@@ -56,7 +59,7 @@ export interface BotGuilds {
   manager?(guildId: string, userId: string): Promise<boolean>;
   diag?(): string;
 }
-export interface WebDeps { ctx: Ctx; guilds: BotGuilds; secret: string; staticDir?: string | null; fetchImpl?: typeof fetch; hub?: LiveHub; islands?: IslandCache; gpcdn?: GpCdn; marks?: MarksService; gg?: GgService; admin?: AdminService; now?: () => number }
+export interface WebDeps { ctx: Ctx; guilds: BotGuilds; secret: string; staticDir?: string | null; fetchImpl?: typeof fetch; hub?: LiveHub; islands?: IslandCache; gpcdn?: GpCdn; marks?: MarksService; pins?: PinsService; gg?: GgService; admin?: AdminService; now?: () => number }
 /** Tabs of the single-page app (also the /go/<tab> personal-link targets). */
 export const APP_TABS = ['live', 'map', 'troops', 'alerts', 'ops', 'help', 'admin', 'mini'] as const;
 export type AppTab = (typeof APP_TABS)[number];
@@ -150,6 +153,7 @@ export function createWebApp(deps: WebDeps) {
   const islands = deps.islands ?? new IslandCache(fetchImpl, now);
   const gpcdn = deps.gpcdn ?? new GpCdn(fetchImpl, now);
   const marks = deps.marks ?? new MarksService(ctx.store, (g, u) => guilds.manager?.(g, u) ?? Promise.resolve(false), now);
+  const pins = deps.pins ?? new PinsService(ctx.store, now);
   const gg = deps.gg ?? new GgService(ctx.store, now);
   hub.guildOpts = (g) => admin.settings(g).live;
   admin.hub = hub; admin.marks = marks; admin.gg = gg;
@@ -413,7 +417,8 @@ export function createWebApp(deps: WebDeps) {
     // ---- Data API
     if (p.startsWith('/api/')) {
       const isMarksWrite = req.method === 'POST' && /^\/api\/marks(?:\/delete|\/clear)?$/.test(p);
-      const isWrite = isMarksWrite || (req.method === 'POST' && (p === '/api/live/refresh' || p === '/api/admin/action'));
+      const isPinsWrite = req.method === 'POST' && /^\/api\/pins(?:\/update|\/delete)?$/.test(p);
+      const isWrite = isMarksWrite || isPinsWrite || (req.method === 'POST' && (p === '/api/live/refresh' || p === '/api/admin/action'));
       if (req.method !== 'GET' && !isWrite) return json(res, 405, { error: 'method' });
       // Writes need a custom header: a cross-site form/page can't send it without a CORS preflight we never grant (CSRF).
       if (isWrite && req.headers['x-gc'] !== '1') return json(res, 403, { error: 'missing header' });
@@ -498,7 +503,36 @@ export function createWebApp(deps: WebDeps) {
         if (p === '/api/marks/delete') return out(await marks.remove(s.g, world, s.u, body.id));
         if (p === '/api/marks/clear') return out(await marks.clear(s.g, world, s.u, body.all === true));
       }
+      if (p === '/api/pins' || p.startsWith('/api/pins/')) {
+        const world = ctx.store.getGuild(s.g, config.defaultLang).world;
+        if (!world) return json(res, 409, { error: t(lang, 'web.pins.noWorld') });
+        const vw = await viewer();
+        if (!admin.can('pins', vw, s.g)) return deny();
+        const out = (r: PinsResult) => ('err' in r ? json(res, r.status, { error: t(lang, r.err, r.vars ?? {}) }) : json(res, r.status, r.body));
+        const moderate = vw.admin || vw.owner || !!(vw.captain && admin.settings(s.g).captainPerms.moderateDraw);
+        const ops: PinOp[] = [];
+        for (const op of ctx.store.opsForGuild(s.g, 'open')) {
+          if (op.world === world) ops.push({ id: `op:${op.id}`, label: op.name ? `${op.name} (#${op.id})` : `#${op.id}` });
+        }
+        if (admin.can('ops', vw, s.g)) {
+          for (const pl of gg.feedView<SyncOp>('ops', s.g, world, s.u).players) {
+            for (const x of pl.items) ops.push({ id: x.id, label: `${x.kind === 'support' ? 'S' : 'A'} ${x.from_town_n} → ${x.target_town_n} · ${pl.playerName}` });
+          }
+        }
+        if (req.method === 'GET' && p === '/api/pins') return json(res, 200, pins.view(s.g, world, s.u, admin.canDraw(vw, s.g), moderate, ops.slice(0, 80)));
+        if (!admin.canDraw(vw, s.g) && !moderate) return json(res, 403, { error: t(lang, 'web.pins.denied') });
+        let body: Record<string, unknown>;
+        try { body = (await readBody(req, 16_384)) as Record<string, unknown>; } catch { return json(res, 413, { error: t(lang, 'web.pins.invalid') }); }
+        if (p === '/api/pins') {
+          if (!admin.canDraw(vw, s.g)) return json(res, 403, { error: t(lang, 'web.pins.denied') });
+          return out(pins.create(s.g, world, s.u, s.n ?? '', body));
+        }
+        if (p === '/api/pins/update') return out(pins.update(s.g, world, s.u, body, moderate));
+        if (p === '/api/pins/delete') return out(pins.remove(s.g, world, s.u, body.id, moderate));
+        return json(res, 405, { error: 'method' });
+      }
       const sv = /^\/api\/(?:gg|sync)\/(troops|incoming|ops)$/.exec(p);
+
       if (sv && req.method === 'GET') {
         const world = ctx.store.getGuild(s.g, config.defaultLang).world;
         if (!world) return json(res, 409, { error: t(lang, 'web.err.notSetup') });
