@@ -13,9 +13,10 @@ import { fallbackSpeeds, fmtHms, mapRangeRadius, mapTownTravel, parseMapQuery, R
 import { injectSprite, loadOfficialIcons, unitIcon } from './icons.js';
 import { allianceColor, decodeIslands, Grid, ISLAND_R, islandClass, islandShape, oceanOf, ownerAtTime, SIDE_COLOR, sideOf, townXY, type Hist, type Islands, type Side } from './geo.js';
 
+export type MapFeatures = { ruler?: boolean; range?: boolean; heatmap?: boolean; movements?: boolean };
 interface Opts { L: (k: WebKey, v?: Record<string, string | number>) => string; esc: (s: unknown) => string; lang: WebLang; me: number | null; onWantCommands: (on: boolean) => void; islands: ArrayBuffer | null;
   /** Town-click details (owner history, activity clock, synced troops/incoming) from /api/town. */
-  townInfo?: (id: number) => Promise<TownPanel | null>; units?: Record<string, string> }
+  townInfo?: (id: number) => Promise<TownPanel | null>; units?: Record<string, string>; features?: MapFeatures }
 type Mode = 'sides' | 'alliances';
 const DAY = 86400;
 const TILE = 256;
@@ -93,6 +94,8 @@ export class MapView {
     this.tMax = nowS; this.t = nowS;
     this.tMin = data.conquests.length ? Math.min(data.conquests[0][0], nowS - DAY) : nowS - 30 * DAY;
     this.speeds = data.speeds ?? fallbackSpeeds();
+    if (o.features?.movements === false) this.showCmds = false;
+    if (o.features?.heatmap === false) this.showHeat = false;
     injectSprite();
     void loadOfficialIcons().then((ok) => { if (ok) { this.sideKey = ''; this.draw(); } });
     this.computeAllianceLabels();
@@ -102,7 +105,7 @@ export class MapView {
     root.innerHTML = `<div class="mapwrap"><div class="mapmain"><canvas></canvas><div class="tip"></div>
       <div class="topbar"><div class="seg"><button class="on" data-mode="sides">${esc(L('colorSides'))}</button><button data-mode="alliances">${esc(L('colorAlliances'))}</button></div>
         <div class="searchbox"><input type="search" placeholder="${esc(L('mapSearchPlaceholder'))}" autocomplete="off"><ul class="sugg" hidden></ul></div>
-        <button class="gbtn" data-ruler title="${esc(L('mapRulerHint'))}">📏 ${esc(L('mapRuler'))}</button>
+        ${o.features?.ruler === false ? '' : `<button class="gbtn" data-ruler title="${esc(L('mapRulerHint'))}">📏 ${esc(L('mapRuler'))}</button>`}
         <button class="gbtn" data-hl-clear hidden>✕ ${esc(L('mapHighlightClear'))}</button>
         <button class="gbtn side-toggle">☰ ${esc(L('legend'))}</button></div>
       <div class="zoom"><button data-z="1">+</button><button data-z="-1">−</button></div>
@@ -123,6 +126,7 @@ export class MapView {
 
   destroy() { this.ro.disconnect(); clearInterval(this.playing); cancelAnimationFrame(this.raf); document.removeEventListener('visibilitychange', this.onVis); this.tiles.clear(); }
   wantsCommands() { return this.showCmds || this.showTargets || this.showHeat; }
+  private feat(k: keyof MapFeatures): boolean { return this.o.features?.[k] !== false; }
   setCommands(c: LiveCommand[]) {
     this.commands = c;
     this.targets.clear();
@@ -611,8 +615,8 @@ export class MapView {
       details = `<section class="det"><h3>${esc(sel.name)} <button class="x" data-close>×</button></h3>
         <p>${sel.pts.toLocaleString()} ${esc(L('points'))}<br>${esc(L('owner'))}: <b>${esc(pn(own.p))}</b><br>${esc(L('alliance'))}: ${esc(an(own.a) || L('noAlliance'))}
         <br>${esc(L('island'))}: ${sel.ix}|${sel.iy} · ${esc(L('ocean'))} ${String(oceanOf(sel.ix, sel.iy)).padStart(2, '0')}${nIn ? `<br><b class="hot">${esc(L('incomingHere', { n: nIn }))}</b>` : ''}</p>
-        <div class="map-act"><button class="gbtn small" data-from-ruler="${sel.id}">${esc(L('mapRulerFromHere'))}</button>
-        <button class="gbtn small" data-from-range="${sel.id}">${esc(L('mapRangeFromHere'))}</button></div>
+        <div class="map-act">${this.feat('ruler') ? `<button class="gbtn small" data-from-ruler="${sel.id}">${esc(L('mapRulerFromHere'))}</button>` : ''}
+        ${this.feat('range') ? `<button class="gbtn small" data-from-range="${sel.id}">${esc(L('mapRangeFromHere'))}</button>` : ''}</div>
         ${this.townInfoHtml()}</section>`;
       this.loadTownInfo(sel.id);
     }
@@ -625,10 +629,10 @@ export class MapView {
       ${this.mode === 'sides' ? `<li><span class="sw ring"></span><span class="ln">${esc(L('legendTargets'))}</span><span class="muted">${this.targets.size}</span></li>` : ''}</ul>
       ${this.mode === 'sides' ? `<p class="muted small ${src === 'none' ? 'warnline' : ''}">${esc(L(`sidesFrom.${src}` as WebKey))}</p>` : ''}
       <h3>${esc(L('layers'))}</h3>
-      <label class="chk"><input type="checkbox" data-l="cmds" ${this.showCmds ? 'checked' : ''}> ${esc(L('mapMovements'))}</label>
+      ${this.feat('movements') ? `<label class="chk"><input type="checkbox" data-l="cmds" ${this.showCmds ? 'checked' : ''}> ${esc(L('mapMovements'))}</label>` : ''}
       <label class="chk"><input type="checkbox" data-l="targets" ${this.showTargets ? 'checked' : ''}> ${esc(L('highlightTargets'))}</label>
       <label class="chk"><input type="checkbox" data-l="labels" ${this.showLabels ? 'checked' : ''}> ${esc(L('labels'))}</label>
-      <label class="chk" title="${esc(L('heatHint'))}"><input type="checkbox" data-l="heat" ${this.showHeat ? 'checked' : ''}> ${esc(L('heatLayer'))}</label>
+      ${this.feat('heatmap') ? `<label class="chk" title="${esc(L('heatHint'))}"><input type="checkbox" data-l="heat" ${this.showHeat ? 'checked' : ''}> ${esc(L('heatLayer'))}</label>` : ''}
       <p class="muted small">${esc(L('zoomHint'))}</p>
       <h3>${esc(L('conquestsAt', { date: this.whenEl.textContent ?? '' }))}</h3>${list ? `<ul class="list">${list}</ul>` : `<p class="muted">${esc(L('noConquests'))}</p>`}
       ${Object.keys(this.data.history).length > 1 ? `<h3>${esc(L('townsChart'))}</h3><canvas class="chart"></canvas>` : ''}`;
@@ -643,7 +647,7 @@ export class MapView {
     this.drawChart();
   }
   private rulerHtml(): string {
-    if (!this.rulerMode && this.rulerA === null) return '';
+    if (!this.feat('ruler') || (!this.rulerMode && this.rulerA === null)) return '';
     const { L, esc } = this.o;
     const a = this.rulerA !== null ? this.townById.get(this.rulerA) : undefined;
     const b = this.rulerB !== null ? this.townById.get(this.rulerB) : undefined;
@@ -676,6 +680,7 @@ export class MapView {
   }
 
   private rangeHtml(): string {
+    if (!this.feat('range')) return '';
     const { L, esc } = this.o;
     const myTowns = this.o.me ? this.towns.filter((tw) => tw.p === this.o.me).sort((a, b) => a.name.localeCompare(b.name)) : [];
     const orig = this.rangeOrigin !== null ? this.townById.get(this.rangeOrigin) : undefined;
@@ -884,7 +889,7 @@ export class MapView {
       if (e.key === 'Escape') { this.sugg.hidden = true; activeIdx = -1; }
     });
     this.sugg.addEventListener('click', (e) => { const li = (e.target as HTMLElement).closest<HTMLElement>('li'); if (li) { input.value = li.querySelector('span')!.textContent!.slice(2).trim(); this.pick(li.dataset.k as 'a' | 'p' | 't' | 'o' | 'xy', Number(li.dataset.id)); } });
-    this.root.querySelector('[data-ruler]')!.addEventListener('click', (e) => {
+    this.root.querySelector('[data-ruler]')?.addEventListener('click', (e) => {
       this.rulerMode = !this.rulerMode;
       (e.currentTarget as HTMLElement).classList.toggle('on', this.rulerMode);
       if (this.rulerMode && this.selected && this.rulerA === null) this.rulerA = this.selected;

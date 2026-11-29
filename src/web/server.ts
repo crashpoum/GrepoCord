@@ -434,8 +434,17 @@ export function createWebApp(deps: WebDeps) {
           tabs: await admin.tabs(s), colors: st.colors, planner: st.planner,
           units: gc.world ? Object.fromEntries(Object.keys(UNIT_EN).map((u) => [u, unitName(u, gc.lang, gc.world!)])) : {}, error: gc.world ? null : t(lang, 'web.err.notSetup') });
       }
-      if (p === '/api/live') return json(res, 200, await hub.view(s.g, lang), req);
+      if (p === '/api/live') {
+        if (s.k !== 'guest') {
+          const v = await viewer();
+          const liveTab = admin.can('live', v, s.g) || admin.can('mini', v, s.g);
+          const mapTools = admin.can('map', v, s.g) && (admin.can('heatmap', v, s.g) || admin.can('movements', v, s.g));
+          if (!liveTab && !mapTools) return deny();
+        }
+        return json(res, 200, await hub.view(s.g, lang), req);
+      }
       if (p === '/api/live/refresh') {
+        if (s.k === 'guest' || !admin.can('refresh', await viewer(), s.g)) return deny();
         const r = hub.refreshNow(s.g);
         return r.ok ? json(res, 202, { ok: true }) : json(res, 429, { error: t(lang, 'web.refreshWait', { s: Math.ceil(r.waitMs / 1000) }), waitMs: r.waitMs });
       }
@@ -443,6 +452,7 @@ export function createWebApp(deps: WebDeps) {
         const world = ctx.store.getGuild(s.g).world;
         if (!world) return json(res, 409, { error: t(lang, 'web.err.notSetup') });
         const v = await viewer();
+        if (!admin.can('map', v, s.g)) return deny();
         const id = Number(url.searchParams.get('id'));
         const body = await townPanel(ctx, gg, s.g, world, s.u, id, { troops: admin.can('troops', v, s.g), alerts: admin.can('alerts', v, s.g) });
         return body ? json(res, 200, body, req) : json(res, 404, { error: 'not found' });
@@ -462,10 +472,14 @@ export function createWebApp(deps: WebDeps) {
         const r = await admin.run(s.g, v, s.n ?? null, String(body.action ?? ''), body);
         return json(res, r.status, r.body);
       }
-      if (p === '/api/map') return mapPayload(s, req, res);
+      if (p === '/api/map') {
+        if (s.k !== 'guest' && !admin.can('map', await viewer(), s.g)) return deny();
+        return mapPayload(s, req, res);
+      }
       if (p === '/api/marks' || p.startsWith('/api/marks/')) {
         const world = ctx.store.getGuild(s.g, config.defaultLang).world;
         if (!world) return json(res, 409, { error: t(lang, 'web.marks.noWorld') });
+        if (s.k !== 'guest' && !admin.can('map', await viewer(), s.g)) return deny();
         const out = (r: MarksResult) => ('err' in r ? json(res, r.status, { error: t(lang, r.err, r.vars ?? {}) }) : json(res, r.status, r.body));
         if (req.method === 'GET' && p === '/api/marks') {
           const since = url.searchParams.has('rev') ? Number(url.searchParams.get('rev')) : undefined;
@@ -491,7 +505,10 @@ export function createWebApp(deps: WebDeps) {
         if (sv[1] === 'troops') return json(res, 200, gg.view(s.g, world, s.u), req);
         return json(res, 200, { ...gg.feedView(sv[1] as 'incoming' | 'ops', s.g, world, s.u), planner: admin.settings(s.g).planner }, req);
       }
-      if (p === '/api/islands') return islandsPayload(s, req, res);
+      if (p === '/api/islands') {
+        if (s.k !== 'guest' && !admin.can('map', await viewer(), s.g)) return deny();
+        return islandsPayload(s, req, res);
+      }
       return json(res, 404, { error: 'not found' });
     }
     return html(res, 404, messagePage(lang0, '404'));

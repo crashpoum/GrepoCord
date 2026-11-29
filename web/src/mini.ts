@@ -14,14 +14,14 @@ export class MiniScreen {
   private data: LiveView | null = null;
   private skew = 0;
   private body: HTMLElement;
-  constructor(private el: HTMLElement, private o: ScreenOpts & { onRefresh: () => void; onFull: () => void }) {
+  constructor(private el: HTMLElement, private o: ScreenOpts & { onRefresh: () => void; onFull: () => void; canRefresh?: boolean; canFull?: boolean }) {
     injectSprite();
-    const { L, esc } = o;
+    const { L, esc, canRefresh, canFull } = o;
     el.innerHTML = `<div class="mini"><div class="mini-top"><b>⏱️ ${esc(L('miniTitle'))}</b><span class="muted small" id="mn-age"></span>
-      <button class="btn small" id="mn-ref">🔄 ${esc(L('refreshNow'))}</button><button class="btn small ghost" id="mn-full">${esc(L('miniFull'))}</button></div><div id="mn-body"></div></div>`;
+      ${canRefresh === false ? '' : `<button class="btn small" id="mn-ref">🔄 ${esc(L('refreshNow'))}</button>`}${canFull === false ? '' : `<button class="btn small ghost" id="mn-full">${esc(L('miniFull'))}</button>`}</div><div id="mn-body"></div></div>`;
     this.body = el.querySelector('#mn-body')!;
-    el.querySelector('#mn-ref')!.addEventListener('click', () => o.onRefresh());
-    el.querySelector('#mn-full')!.addEventListener('click', () => o.onFull());
+    el.querySelector('#mn-ref')?.addEventListener('click', () => o.onRefresh());
+    el.querySelector('#mn-full')?.addEventListener('click', () => o.onFull());
     void loadOfficialIcons().then((ok) => { if (ok) this.render(); });
   }
   setData(v: LiveView) { this.data = v; this.skew = (v.status?.serverNow ?? Date.now()) - Date.now(); this.render(); }

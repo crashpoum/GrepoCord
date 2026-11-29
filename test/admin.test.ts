@@ -78,6 +78,50 @@ describe('permissions', () => {
   });
 });
 
+describe('visibility matrix', () => {
+  it('migrates old who/roles settings and preserves defaults', () => {
+    const s = sanitizeSettings({ visibility: { troops: { who: 'roles', roles: ['111111'] }, alerts: { who: 'all' }, ops: { who: 'admins' } }, drawing: { who: 'roles', roles: ['222222'] } });
+    expect(s.visibility.live).toEqual({ members: true, unlinked: true, unconfirmed: true, roles: [] });
+    expect(s.visibility.troops).toEqual({ members: false, unlinked: false, unconfirmed: false, roles: ['111111'] });
+    expect(s.visibility.alerts).toMatchObject({ members: true, unlinked: true, unconfirmed: true });
+    expect(s.visibility.ops).toEqual({ members: false, unlinked: false, unconfirmed: false, roles: [] });
+    expect(s.visibility.draw).toEqual({ members: false, unlinked: false, unconfirmed: false, roles: ['222222'] });
+    expect(s.drawing.who).toBe('roles');
+    expect(s.drawing.roles).toEqual(['222222']);
+    const basic = sanitizeSettings({ linking: { unconfirmed: 'basic' } });
+    expect(basic.visibility.alerts.unconfirmed).toBe(false);
+    expect(basic.visibility.live.unconfirmed).toBe(true);
+  });
+  it('members, unlinked, unconfirmed and role columns; admins always see all; guests never', () => {
+    const s = sanitizeSettings({
+      visibility: {
+        live: { members: false, unlinked: false, unconfirmed: false, roles: ['111111111111111111'] },
+        troops: { members: true, unlinked: false, unconfirmed: true, roles: [] },
+        map: { members: true, unlinked: true, unconfirmed: false, roles: [] },
+      },
+    });
+    expect(canSee('live', V(), s, [], NOW)).toBe(false);
+    expect(canSee('live', V({ roles: ['111111111111111111'] }), s, [], NOW)).toBe(true);
+    expect(canSee('live', V({ admin: true }), s, [], NOW)).toBe(true);
+    expect(canSee('live', V({ owner: true, link: 'none' }), s, [], NOW)).toBe(true);
+    expect(canSee('live', V({ guest: true }), s, [], NOW)).toBe(false);
+    expect(canSee('troops', V(), s, [], NOW)).toBe(true);
+    expect(canSee('troops', V({ link: 'none' }), s, [], NOW)).toBe(false);
+    expect(canSee('troops', V({ link: 'pending' }), s, [], NOW)).toBe(true);
+    expect(canSee('map', V({ link: 'none' }), s, [], NOW)).toBe(true);
+    expect(canSee('map', V({ link: 'pending' }), s, [], NOW)).toBe(false);
+    expect(canSee('ruler', V({ link: 'none' }), s, [], NOW)).toBe(true); // default open
+    expect(canSee('ops', V(), s, [], NOW)).toBe(false);
+  });
+  it('a grant can open a hidden tool', () => {
+    const s = sanitizeSettings({ visibility: { ruler: { members: false, unlinked: false, unconfirmed: false, roles: [] } } });
+    const grant: Grant = { id: 1, kind: 'user', targetId: 'u1', scope: 'ruler', expiresAt: NOW + 1000, createdBy: 'a', createdAt: NOW };
+    expect(canSee('ruler', V(), s, [], NOW)).toBe(false);
+    expect(canSee('ruler', V(), s, [grant], NOW)).toBe(true);
+    expect(canSee('ruler', V(), s, [{ ...grant, expiresAt: NOW - 1 }], NOW)).toBe(false);
+  });
+});
+
 describe('linking', () => {
   const w = snap();
   it('claims only for our alliance/pacts (unless allowed), one player per member', () => {
@@ -189,13 +233,24 @@ describe('admin and guest HTTP routes', () => {
       expect((await lr()).status).toBe(202);
       t += 2000;
       expect((await lr()).status).toBe(429);
+
+      // Role-by-feature matrix is enforced on the API too.
+      expect((await act(ADMIN, { action: 'settings.save', settings: { visibility: { live: { members: false, unlinked: false, unconfirmed: false, roles: [] }, mini: { members: false, unlinked: false, unconfirmed: false, roles: [] }, refresh: { members: false, unlinked: false, unconfirmed: false, roles: [] }, map: { members: false, unlinked: false, unconfirmed: false, roles: [] }, heatmap: { members: false, unlinked: false, unconfirmed: false, roles: [] }, movements: { members: false, unlinked: false, unconfirmed: false, roles: [] } } } })).status).toBe(200);
+      const member = { Authorization: `Bearer ${tok('600000000000000006')}` };
+      const me2 = await (await fetch(`${base}/api/me`, { headers: member })).json() as { tabs: Record<string, boolean> };
+      expect(me2.tabs).toMatchObject({ live: false, map: false, refresh: false, admin: false });
+      expect((await fetch(`${base}/api/live`, { headers: member })).status).toBe(403);
+      expect((await fetch(`${base}/api/map`, { headers: member })).status).toBe(403);
+      expect((await fetch(`${base}/api/live/refresh`, { method: 'POST', headers: { ...member, 'X-GC': '1' } })).status).toBe(403);
+      expect((await fetch(`${base}/api/live`, { headers: { Authorization: `Bearer ${tok(ADMIN)}` } })).status).toBe(200);
+      expect((await fetch(`${base}/api/map`, { headers: { Authorization: `Bearer ${tok(ADMIN)}` } })).status).not.toBe(403);
     } finally { app.hub.stop(); srv.close(); }
   });
 });
 
 describe('strings', () => {
   it('new web and bot strings exist in EN and GR', () => {
-    for (const k of ['tabAlerts', 'tabOps', 'tabAdmin', 'tabMini', 'alertsTitle', 'opsTitle', 'admTitle', 'heatLayer', 'townHistory', 'miniTitle', 'refreshNow'] as const) {
+    for (const k of ['tabAlerts', 'tabOps', 'tabAdmin', 'tabMini', 'alertsTitle', 'opsTitle', 'admTitle', 'heatLayer', 'townHistory', 'miniTitle', 'refreshNow', 'admVisHint', 'admFeatRuler', 'admColUnconfirmed'] as const) {
       expect(WEB_STRINGS.en[k]).toBeTruthy();
       expect(WEB_STRINGS.el[k]).toBeTruthy();
       expect(WEB_STRINGS.el[k]).not.toBe(WEB_STRINGS.en[k]);

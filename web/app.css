@@ -442,6 +442,14 @@ h3 .sx-count { margin-left:6px; }
 .adm-grid > div { background:var(--panel2); border-radius:6px; padding:6px 10px; display:flex; flex-direction:column; }
 .st-ok { color:#7ee2a0; } .st-error { color:#ff8a8c; } .st-warming { color:var(--warn); }
 .adm-vis { display:grid; grid-template-columns:160px 220px minmax(0,1fr); gap:8px; align-items:center; padding:6px 0; border-bottom:1px solid #3a3c42; }
+.adm-matrix-wrap { overflow:auto; max-width:100%; margin:8px 0; border:1px solid #3a3c42; border-radius:8px; }
+.adm-matrix { border-collapse:collapse; width:max-content; min-width:100%; font-size:13px; }
+.adm-matrix th, .adm-matrix td { padding:6px 8px; text-align:center; border-bottom:1px solid #3a3c42; white-space:nowrap; }
+.adm-matrix th:first-child, .adm-matrix td:first-child { text-align:left; position:sticky; left:0; background:var(--bg); z-index:1; }
+.adm-matrix thead th { position:sticky; top:0; background:var(--bg); z-index:2; }
+.adm-matrix thead th:first-child { z-index:3; }
+.adm-matrix tr.adm-mg th { text-align:left; font-size:11px; letter-spacing:.04em; text-transform:uppercase; color:var(--muted); background:#2a2c31; padding:8px; }
+.adm-matrix input[type=checkbox] { margin:0; }
 .adm-t td { vertical-align:middle; }
 .adm-t tr.off td { opacity:.5; }
 .adm-claim { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:6px 0; border-bottom:1px solid #3a3c42; }

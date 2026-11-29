@@ -201,9 +201,11 @@ them per status and per player and flags an attack and a support landing on the 
 
 ## Who sees the data
 
-Server admins choose per tab who may see Troops, Alerts and Ops (every member, some roles, or admins only) and can
-give a member or role temporary access (1 hour, 1 day, 1 week, until a date, or permanent). Guest links never include
-synced data.
+Server admins choose, in a role-by-feature matrix, who may see each tab (Live, Map, Mini, Troops, Alerts, Ops) and
+each map tool (draw, travel-time ruler, range rings, heatmap, live movement arrows, manual refresh): unlinked members,
+unconfirmed `/iam` claims, confirmed members, and any Discord role. Bot admins and the owner always see everything.
+Temporary grants (1 hour, 1 day, 1 week, until a date, or permanent) can still open a single tab or tool. Guest links
+stay read-only Live and Map, and never include synced data.
 
 ## Suggested client strings
 

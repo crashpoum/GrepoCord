@@ -4,13 +4,18 @@
  */
 import type { IncomingType } from '../web/syncFeeds.js';
 
-export type TabId = 'troops' | 'alerts' | 'ops';
-export type Who = 'all' | 'roles' | 'admins';
-export interface Visibility { who: Who; roles: string[] }
+/** Every tab and map tool the admin can show or hide per member kind and Discord role. */
+export const FEATURES = ['live', 'map', 'mini', 'troops', 'alerts', 'ops', 'draw', 'ruler', 'range', 'heatmap', 'movements', 'refresh'] as const;
+export type FeatureId = typeof FEATURES[number];
+export const isFeature = (s: string): s is FeatureId => (FEATURES as readonly string[]).includes(s);
+/** @deprecated Use FeatureId; kept so older grant/tab typings still compile. */
+export type TabId = FeatureId;
+export type Who = 'all' | 'linked' | 'roles' | 'admins';
+export interface Visibility { members: boolean; unlinked: boolean; unconfirmed: boolean; roles: string[] }
 export interface Tracker { on: boolean; channelId: string | null }
 export interface AdminSettings {
   alerts: { channelId: string | null; roleId: string | null; minSize: number; types: IncomingType[] };
-  visibility: Record<TabId, Visibility>;
+  visibility: Record<FeatureId, Visibility>;
   colors: { own: string | null; ally: string | null; enemy: string | null };
   /** Alliances that are "us" (overrides the automatic guess); pacts/enemies live in war_sides. */
   ownAlliances: number[];
@@ -22,9 +27,17 @@ export interface AdminSettings {
   planner: { windowMin: number; timezone: string };
 }
 
+export const visOpen = (): Visibility => ({ members: true, unlinked: true, unconfirmed: true, roles: [] });
+export const visAdmins = (): Visibility => ({ members: false, unlinked: false, unconfirmed: false, roles: [] });
+export const visLinked = (): Visibility => ({ members: true, unlinked: false, unconfirmed: true, roles: [] });
+
 export const DEFAULT_SETTINGS: AdminSettings = {
   alerts: { channelId: null, roleId: null, minSize: 0, types: ['attack', 'conquest', 'revolt'] },
-  visibility: { troops: { who: 'all', roles: [] }, alerts: { who: 'all', roles: [] }, ops: { who: 'admins', roles: [] } },
+  visibility: {
+    live: visOpen(), map: visOpen(), mini: visOpen(), refresh: visOpen(),
+    ruler: visOpen(), range: visOpen(), heatmap: visOpen(), movements: visOpen(), draw: visOpen(),
+    troops: visOpen(), alerts: visOpen(), ops: visAdmins(),
+  },
   colors: { own: null, ally: null, enemy: null },
   ownAlliances: [],
   live: { pollSeconds: null, teams: [] },
@@ -40,7 +53,27 @@ const HEX = /^#[0-9a-f]{6}$/i;
 const snow = (v: unknown): string | null => (typeof v === 'string' && SNOW.test(v) ? v : null);
 const snows = (v: unknown, max = 25): string[] => (Array.isArray(v) ? [...new Set(v.map(snow).filter((x): x is string => !!x))].slice(0, max) : []);
 const int = (v: unknown, min: number, max: number, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, Math.round(v))) : d);
-const who = (v: unknown, d: Who): Who => (v === 'all' || v === 'roles' || v === 'admins' ? v : d);
+const who = (v: unknown, d: Who): Who => (v === 'all' || v === 'linked' || v === 'roles' || v === 'admins' ? v : d);
+
+/** Turn a (possibly old {who,roles} or new matrix) row into the current Visibility shape. */
+export function migrateVisibility(raw: unknown, fallback: Visibility, unconfirmedAll = true): Visibility {
+  if (!isObj(raw)) return { ...fallback, roles: [...fallback.roles] };
+  if ('members' in raw || 'unlinked' in raw || 'unconfirmed' in raw) {
+    return {
+      members: raw.members === true,
+      unlinked: raw.unlinked === true,
+      unconfirmed: raw.unconfirmed === true,
+      roles: 'roles' in raw ? snows(raw.roles) : [...fallback.roles],
+    };
+  }
+  const w = who(raw.who, 'all');
+  const roles = 'roles' in raw ? snows(raw.roles) : [...fallback.roles];
+  if (w === 'admins') return visAdmins();
+  if (w === 'roles') return { members: false, unlinked: false, unconfirmed: false, roles };
+  if (w === 'linked') return { members: true, unlinked: false, unconfirmed: unconfirmedAll, roles: [] };
+  return { members: true, unlinked: true, unconfirmed: unconfirmedAll, roles: [] };
+}
+
 const color = (v: unknown): string | null => (typeof v === 'string' && HEX.test(v) ? v.toLowerCase() : null);
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const TYPES: IncomingType[] = ['attack', 'support', 'revolt', 'conquest', 'spy', 'other'];
@@ -62,9 +95,13 @@ export function sanitizeSettings(raw: unknown, base: AdminSettings = DEFAULT_SET
     if ('minSize' in a) o.alerts.minSize = int(a.minSize, 0, 1_000_000, 0);
     if (Array.isArray(a.types)) o.alerts.types = TYPES.filter((t) => (a.types as unknown[]).includes(t));
   }
-  if (isObj(r.visibility)) for (const t of ['troops', 'alerts', 'ops'] as TabId[]) {
+  const uncFull = isObj(r.linking) && 'unconfirmed' in r.linking ? r.linking.unconfirmed !== 'basic' : o.linking.unconfirmed !== 'basic';
+  if (isObj(r.linking) && 'unconfirmed' in r.linking) {
+    for (const t of ['troops', 'alerts', 'ops'] as FeatureId[]) o.visibility[t].unconfirmed = uncFull;
+  }
+  if (isObj(r.visibility)) for (const t of FEATURES) {
     const v = r.visibility[t];
-    if (isObj(v)) o.visibility[t] = { who: who(v.who, o.visibility[t].who), roles: 'roles' in v ? snows(v.roles) : o.visibility[t].roles };
+    if (v !== undefined) o.visibility[t] = migrateVisibility(v, o.visibility[t], uncFull);
   }
   if (isObj(r.colors)) for (const k of ['own', 'ally', 'enemy'] as const) if (k in r.colors) o.colors[k] = color(r.colors[k]);
   if (Array.isArray(r.ownAlliances)) o.ownAlliances = [...new Set(r.ownAlliances.filter((x): x is number => Number.isInteger(x) && (x as number) > 0))].slice(0, 10);
@@ -76,7 +113,13 @@ export function sanitizeSettings(raw: unknown, base: AdminSettings = DEFAULT_SET
     o.drawing.who = who(r.drawing.who, o.drawing.who);
     if ('roles' in r.drawing) o.drawing.roles = snows(r.drawing.roles);
     if ('defaultHours' in r.drawing) o.drawing.defaultHours = [1, 6, 24, 168].includes(Number(r.drawing.defaultHours)) ? Number(r.drawing.defaultHours) : 24;
+    // Older settings stored "who may draw" here; copy into the matrix unless the matrix already set it.
+    if (!isObj(r.visibility) || !('draw' in r.visibility)) o.visibility.draw = migrateVisibility({ who: o.drawing.who, roles: o.drawing.roles }, o.visibility.draw);
   }
+  // Keep drawing.who in sync with the matrix so older readers stay correct.
+  const d = o.visibility.draw;
+  o.drawing.who = d.members || d.unlinked ? 'all' : d.roles.length ? 'roles' : 'admins';
+  o.drawing.roles = d.roles;
   if (isObj(r.sync) && 'requireLink' in r.sync) o.sync.requireLink = r.sync.requireLink === true;
   if (isObj(r.trackers)) {
     if ('board' in r.trackers) o.trackers.board = tracker(r.trackers.board, o.trackers.board);
@@ -118,22 +161,20 @@ export function grantExpiry(preset: unknown, custom: unknown, now: number): numb
   return 'bad';
 }
 
-/** May this member see a tab? Admins always; guests never; then the tab's rule, then explicit grants. */
-export function canSee(tab: TabId, v: Viewer, s: AdminSettings, grants: Grant[], now: number): boolean {
+/** May this member see a tab or map tool? Owner and bot admins always; guests never (guest links are handled in the server). Then the matrix row, then an explicit grant. */
+export function canSee(tab: FeatureId, v: Viewer, s: AdminSettings, grants: Grant[], now: number): boolean {
   if (v.guest) return false;
   if (v.owner || v.admin) return true;
-  if (v.link === 'pending' && s.linking.unconfirmed === 'basic') return false;
-  const rule = s.visibility[tab];
-  if (rule.who === 'all') return true;
-  if (rule.who === 'roles' && v.roles && rule.roles.some((r) => v.roles!.includes(r))) return true;
+  const rule = s.visibility[tab] ?? visAdmins();
+  if (v.roles && rule.roles.some((r) => v.roles!.includes(r))) return true;
+  if (v.link === 'confirmed' && rule.members) return true;
+  if (v.link === 'none' && rule.unlinked) return true;
+  if (v.link === 'pending' && rule.unconfirmed) return true;
   return grants.some((g) => g.scope === tab && isActive(g, now) && ((g.kind === 'user' && g.targetId === v.userId) || (g.kind === 'role' && !!v.roles?.includes(g.targetId))));
 }
-export function canDraw(v: Viewer, s: AdminSettings): boolean {
-  if (v.guest) return false;
-  if (v.owner || v.admin) return true;
-  if (s.drawing.who === 'all') return true;
-  if (s.drawing.who === 'roles') return !!v.roles && s.drawing.roles.some((r) => v.roles!.includes(r));
-  return false;
+/** Drawing uses the same matrix (`draw` row). */
+export function canDraw(v: Viewer, s: AdminSettings, grants: Grant[] = [], now = 0): boolean {
+  return canSee('draw', v, s, grants, now);
 }
 
 /** Admin actions and who may run them: admin-list changes and restore are owner-only. */

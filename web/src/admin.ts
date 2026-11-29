@@ -2,7 +2,7 @@
  * /admin: the private admin panel. Every action goes to POST /api/admin/action and is checked server-side
  * (admin or owner, per action) and written to the audit log; this file only renders and collects input.
  */
-import type { AdminSettings, TabId, Who } from '../../src/admin/settings.js';
+import { FEATURES, type AdminSettings, type FeatureId, type TabId } from '../../src/admin/settings.js';
 import type { IncomingType } from '../../src/web/syncFeeds.js';
 import { ageText, fmtAt, type ScreenOpts } from './ui.js';
 
@@ -63,7 +63,7 @@ export class AdminScreen {
     const b = this.el.querySelector('.adm-body'); if (b) b.scrollTop = sc;
     return r.ok ? r.body : null;
   }
-  private saveSettings(part: Partial<AdminSettings>) { return this.act('settings.save', { settings: part }); }
+  private saveSettings(part: { [K in keyof AdminSettings]?: Partial<AdminSettings[K]> }) { return this.act('settings.save', { settings: part }); }
 
   private val(id: string): string { return (this.el.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(`#${id}`)?.value ?? '').trim(); }
   private checked(sel: string): string[] { return [...this.el.querySelectorAll<HTMLInputElement>(`${sel}:checked`)].map((i) => i.value); }
@@ -84,7 +84,12 @@ export class AdminScreen {
       case 'saveAlerts': return void this.saveSettings({ alerts: { channelId: this.val('al-ch') || null, roleId: this.val('al-role') || null, minSize: Number(this.val('al-min')) || 0, types: this.checked('.al-type') as IncomingType[] } });
       case 'saveAccess': {
         const vis = {} as AdminSettings['visibility'];
-        for (const tab of ['troops', 'alerts', 'ops'] as TabId[]) vis[tab] = { who: this.val(`vis-${tab}`) as Who, roles: this.checked(`.vis-r-${tab}`) };
+        for (const f of FEATURES) vis[f] = {
+          members: (document.getElementById(`vis-${f}-members`) as HTMLInputElement | null)?.checked === true,
+          unlinked: (document.getElementById(`vis-${f}-unlinked`) as HTMLInputElement | null)?.checked === true,
+          unconfirmed: (document.getElementById(`vis-${f}-unconfirmed`) as HTMLInputElement | null)?.checked === true,
+          roles: this.checked(`.vis-r-${f}`),
+        };
         return void this.saveSettings({ visibility: vis });
       }
       case 'grantAdd': {
@@ -106,7 +111,7 @@ export class AdminScreen {
       case 'side': return void this.act('sides.set', { allianceId: d.id ?? this.val('sd-al'), side: d.side });
       case 'saveColors': return void this.saveSettings({ colors: { own: this.colorVal('own'), ally: this.colorVal('ally'), enemy: this.colorVal('enemy') } });
       case 'saveLive': return void this.saveSettings({ live: { pollSeconds: this.val('lv-sec') ? Number(this.val('lv-sec')) : null, teams: this.checked('.lv-team') } });
-      case 'saveDrawing': return void this.saveSettings({ drawing: { who: this.val('dr-who') as Who, roles: this.checked('.dr-r'), defaultHours: Number(this.val('dr-exp')) } });
+      case 'saveDrawing': return void this.saveSettings({ drawing: { defaultHours: Number(this.val('dr-exp')) } });
       case 'clearMarks': return void this.act('marks.clear');
       case 'saveSync': return void this.saveSettings({ sync: { requireLink: this.checked('#sy-req').length > 0 } });
       case 'revokeData': return void this.act('sync.revokeData', { userId: d.user });
@@ -179,8 +184,10 @@ export class AdminScreen {
     const when = (ms: number | null) => (ms ? esc(fmtAt(ms / 1000, lang, undefined, now / 1000)) : esc(L('agoNever')));
     const ago = (ms: number | null) => (ms ? esc(L('updatedAgo', { t: ageText(now - ms, L) })) : esc(L('agoNever')));
     const chSel = (id: string, cur: string | null) => `<select id="${id}"><option value="">${esc(L('admChannelNone'))}</option>${s.channels.map((c) => `<option value="${c.id}"${c.id === cur ? ' selected' : ''}>#${esc(c.name)}</option>`).join('')}</select>`;
-    const roleChecks = (cls: string, cur: string[]) => s.roles.length ? `<div class="adm-checks">${s.roles.map((r) => `<label class="chk"><input type="checkbox" class="${cls}" value="${r.id}"${cur.includes(r.id) ? ' checked' : ''}><span style="color:${esc(r.color)}">@${esc(r.name)}</span></label>`).join('')}</div>` : `<span class="muted small">${esc(L('admNone'))}</span>`;
-    const whoSel = (id: string, cur: Who, adminsLabel: 'admWhoAdmins' = 'admWhoAdmins') => `<select id="${id}">${(['all', 'roles', 'admins'] as Who[]).map((w) => `<option value="${w}"${w === cur ? ' selected' : ''}>${esc(L(w === 'all' ? 'admWhoAll' : w === 'roles' ? 'admWhoRoles' : adminsLabel))}</option>`).join('')}</select>`;
+    const featLabel = (f: FeatureId) => L((
+      { live: 'admFeatLive', map: 'admFeatMap', mini: 'admFeatMini', troops: 'admVisTroops', alerts: 'admVisAlerts', ops: 'admVisOps',
+        draw: 'admFeatDraw', ruler: 'admFeatRuler', range: 'admFeatRange', heatmap: 'admFeatHeatmap', movements: 'admFeatMovements', refresh: 'admFeatRefresh' } as const
+    )[f]);
     const save = (a: string) => `<div class="adm-act"><button class="btn small" data-a="${a}">${esc(L('admSave'))}</button></div>`;
     const userName = (u: string, n: string | null) => `${n ? `<b>${esc(n)}</b> ` : ''}<span class="muted small mono">${esc(u)}</span>`;
     const st = s.settings;
@@ -203,14 +210,24 @@ export class AdminScreen {
         <label>${esc(L('admAlertsMin'))}<input id="al-min" type="number" min="0" step="10" value="${st.alerts.minSize}"></label>
         <div><span class="lbl">${esc(L('admAlertsTypes'))}</span><div class="adm-checks">${ALERT_TYPES.map((t) => `<label class="chk"><input type="checkbox" class="al-type" value="${t}"${st.alerts.types.includes(t) ? ' checked' : ''}>${esc(L(`type${t[0].toUpperCase()}${t.slice(1)}` as 'typeAttack'))}</label>`).join('')}</div></div></div>${save('saveAlerts')}`;
       case 'Access': {
-        const vis = (['troops', 'alerts', 'ops'] as TabId[]).map((tab) => `<div class="adm-vis"><b>${esc(L(tab === 'troops' ? 'admVisTroops' : tab === 'alerts' ? 'admVisAlerts' : 'admVisOps'))}</b>${whoSel(`vis-${tab}`, st.visibility[tab].who)}${roleChecks(`vis-r-${tab}`, st.visibility[tab].roles)}</div>`).join('');
-        const grants = s.grants.length ? `<table class="adm-t"><tbody>${s.grants.map((g) => `<tr class="${g.active ? '' : 'off'}"><td>${g.kind === 'role' ? '@' : '👤'} ${g.name ? esc(g.name) : `<span class="mono">${esc(g.targetId)}</span>`}</td><td>${esc(L(g.scope === 'troops' ? 'tabTroops' : g.scope === 'alerts' ? 'tabAlerts' : 'tabOps'))}</td>
+        const row = (f: FeatureId) => {
+          const v = st.visibility[f];
+          const cell = (col: 'members' | 'unlinked' | 'unconfirmed') => `<td><input type="checkbox" id="vis-${f}-${col}"${v[col] ? ' checked' : ''}></td>`;
+          const roles = s.roles.map((r) => `<td><input type="checkbox" class="vis-r-${f}" value="${r.id}"${v.roles.includes(r.id) ? ' checked' : ''}></td>`).join('');
+          return `<tr><th>${esc(featLabel(f))}</th>${cell('unlinked')}${cell('unconfirmed')}${cell('members')}${roles}</tr>`;
+        };
+        const group = (title: 'admVisGroupTabs' | 'admVisGroupTools', feats: FeatureId[]) =>
+          `<tr class="adm-mg"><th colspan="${3 + s.roles.length + 1}">${esc(L(title))}</th></tr>${feats.map(row).join('')}`;
+        const head = `<thead><tr><th>${esc(L('admVisFeature'))}</th><th>${esc(L('admColUnlinked'))}</th><th>${esc(L('admColUnconfirmed'))}</th><th>${esc(L('admColMembers'))}</th>${s.roles.map((r) => `<th><span style="color:${esc(r.color)}">@${esc(r.name)}</span></th>`).join('')}</tr></thead>`;
+        const vis = `<div class="adm-matrix-wrap"><table class="adm-matrix">${head}<tbody>${group('admVisGroupTabs', ['live', 'map', 'mini', 'troops', 'alerts', 'ops'])}${group('admVisGroupTools', ['draw', 'ruler', 'range', 'heatmap', 'movements', 'refresh'])}</tbody></table></div>
+          <p class="muted small">${esc(L('admVisHint'))}</p>`;
+        const grants = s.grants.length ? `<table class="adm-t"><tbody>${s.grants.map((g) => `<tr class="${g.active ? '' : 'off'}"><td>${g.kind === 'role' ? '@' : '👤'} ${g.name ? esc(g.name) : `<span class="mono">${esc(g.targetId)}</span>`}</td><td>${esc(featLabel(g.scope))}</td>
           <td>${g.expiresAt === null ? esc(L('admGrantForever')) : g.active ? esc(L('admGrantUntil', { t: fmtAt(g.expiresAt / 1000, lang, undefined, now / 1000) })) : esc(L('admGrantExpired'))}</td><td><button class="btn small ghost" data-a="grantDel" data-id="${g.id}">${esc(L('admRevoke'))}</button></td></tr>`).join('')}</tbody></table>` : `<p class="muted small">${esc(L('admNone'))}</p>`;
         return `${vis}${save('saveAccess')}<h4>${esc(L('admGrants'))}</h4><p class="muted small">${esc(L('admGrantHint'))}</p>${grants}
           <div class="adm-inline"><select id="gr-kind"><option value="user">${esc(L('admGrantKindUser'))}</option><option value="role">${esc(L('admGrantKindRole'))}</option></select>
           <span id="gr-ublock"><input id="gr-user" placeholder="${esc(L('admUserId'))}" list="adm-members"></span>
           <span id="gr-rblock" class="hide"><select id="gr-role">${s.roles.map((r) => `<option value="${r.id}">@${esc(r.name)}</option>`).join('')}</select></span>
-          <select id="gr-scope"><option value="ops">${esc(L('tabOps'))}</option><option value="alerts">${esc(L('tabAlerts'))}</option><option value="troops">${esc(L('tabTroops'))}</option></select>
+          <select id="gr-scope">${FEATURES.map((f) => `<option value="${f}"${f === 'ops' ? ' selected' : ''}>${esc(featLabel(f))}</option>`).join('')}</select>
           <select id="gr-preset"><option value="1d">${esc(L('admGrant1d'))}</option><option value="1h">${esc(L('admGrant1h'))}</option><option value="1w">${esc(L('admGrant1w'))}</option><option value="perm">${esc(L('admGrantPerm'))}</option><option value="custom">${esc(L('admGrantCustom'))}</option></select>
           <span id="gr-cblock" class="hide"><input id="gr-until" type="datetime-local"></span><button class="btn small" data-a="grantAdd">${esc(L('admAdd'))}</button></div>
           <datalist id="adm-members">${[...s.links.map((l) => [l.userId, l.name ?? l.player ?? '']), ...s.suggestions.map((m) => [m.userId, m.member])].map(([u, n]) => `<option value="${esc(u)}">${esc(n)}</option>`).join('')}</datalist>`;
@@ -222,7 +239,8 @@ export class AdminScreen {
         const links = s.links.length ? `<table class="adm-t"><tbody>${s.links.map((l) => `<tr><td>${userName(l.userId, l.name)}</td><td><b>${esc(l.player ?? `#${l.playerId}`)}</b></td><td class="muted small">${when(l.at)}</td><td><button class="btn small ghost danger" data-a="unlink" data-user="${l.userId}">${esc(L('admUnlink'))}</button></td></tr>`).join('')}</tbody></table>` : `<p class="muted small">${esc(L('admNone'))}</p>`;
         return `<div class="adm-form"><label>${esc(L('admLinkChannel'))}${chSel('ln-ch', st.linking.adminChannelId)}</label>
           <label>${esc(L('admUnconfirmed'))}<select id="ln-unc"><option value="full"${st.linking.unconfirmed === 'full' ? ' selected' : ''}>${esc(L('admUnconfFull'))}</option><option value="basic"${st.linking.unconfirmed === 'basic' ? ' selected' : ''}>${esc(L('admUnconfBasic'))}</option></select></label>
-          <label class="chk"><input type="checkbox" id="ln-any"${st.linking.allowAnyAlliance ? ' checked' : ''}>${esc(L('admAnyAlliance'))}</label></div>${save('saveLinking')}
+          <label class="chk"><input type="checkbox" id="ln-any"${st.linking.allowAnyAlliance ? ' checked' : ''}>${esc(L('admAnyAlliance'))}</label></div>
+          <p class="muted small">${esc(L('admUnconfirmedHint'))}</p>${save('saveLinking')}
           <h4>${esc(L('admClaims'))} (${s.claims.length})</h4>${claims}
           <h4>${esc(L('admSuggest'))}</h4><p class="muted small">${esc(L('admSuggestHint'))}${s.membersListed ? '' : ' ' + esc(L('admSuggestSeen'))}</p>${sugg}
           <h4>${esc(L('admAssign'))}</h4><div class="adm-inline"><input id="as-user" placeholder="${esc(L('admUserId'))}" list="adm-members"><input id="as-player" placeholder="${esc(L('admPlayerId'))}"><button class="btn small" data-a="assign">${esc(L('admAdd'))}</button></div>
@@ -242,7 +260,7 @@ export class AdminScreen {
         return `<div class="adm-form"><label>${esc(L('admPoll', { n: s.live?.intervalSec ?? 5 }))}<input id="lv-sec" type="number" min="3" max="120" value="${st.live.pollSeconds ?? ''}"></label>
           <div><span class="lbl">${esc(L('admTeams'))}</span><div class="adm-checks">${teams.length ? teams.map((t) => `<label class="chk"><input type="checkbox" class="lv-team" value="${esc(t.key)}"${st.live.teams.includes(t.key) ? ' checked' : ''}>${esc(t.name)} <span class="muted small">(${t.commands})</span></label>`).join('') : `<span class="muted small">${esc(L('admNone'))}</span>`}</div></div></div>${save('saveLive')}`;
       }
-      case 'Drawing': return `<div class="adm-form"><label>${esc(L('admDrawWho'))}${whoSel('dr-who', st.drawing.who)}</label>${roleChecks('dr-r', st.drawing.roles)}
+      case 'Drawing': return `<p class="muted small">${esc(L('admDrawWhoHint'))}</p><div class="adm-form">
         <label>${esc(L('admDrawExpiry'))}<select id="dr-exp">${[1, 6, 24, 168].map((h) => `<option value="${h}"${h === st.drawing.defaultHours ? ' selected' : ''}>${h === 168 ? esc(L('admGrant1w')) : h === 24 ? esc(L('admGrant1d')) : `${h} h`}</option>`).join('')}</select></label></div>
         <div class="adm-act"><button class="btn small" data-a="saveDrawing">${esc(L('admSave'))}</button><button class="btn small ghost danger" data-a="clearMarks">🧹 ${esc(L('admClearAll'))}</button></div>`;
       case 'Sync': {

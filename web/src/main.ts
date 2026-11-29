@@ -19,7 +19,7 @@ import type { TownPanel } from '../../src/web/townPanel.js';
 
 declare global { interface Window { __GC?: { clientId: string; oauth: boolean; lang: WebLang } } }
 interface Me { user: string | null; guildId: string; guild: string | null; world: string | null; lang: WebLang; me: number | null; exp: number; units: Record<string, string>; error: string | null;
-  tabs?: { troops: boolean; alerts: boolean; ops: boolean; admin: boolean; guest: boolean; owner?: boolean; draw?: boolean; link?: string }; colors?: { own: string | null; ally: string | null; enemy: string | null }; planner?: { windowMin: number; timezone: string } }
+  tabs?: { live?: boolean; map?: boolean; mini?: boolean; troops?: boolean; alerts?: boolean; ops?: boolean; admin?: boolean; guest?: boolean; owner?: boolean; draw?: boolean; ruler?: boolean; range?: boolean; heatmap?: boolean; movements?: boolean; refresh?: boolean; link?: string }; colors?: { own: string | null; ally: string | null; enemy: string | null }; planner?: { windowMin: number; timezone: string } }
 
 const cfg = window.__GC ?? { clientId: '', oauth: false, lang: 'en' as WebLang };
 const app = document.getElementById('app')!;
@@ -114,7 +114,7 @@ function renderShell() {
   app.innerHTML = `<div id="shell"><header>
     <span class="brand">🏛️ GrepoCord</span>
     <nav class="tabs">${tabs().map((t) => `<button class="btn small ${tab === t ? 'on' : 'ghost'}" data-tab="${t}" title="${esc(L(TAB_KEY[t]))}">${TAB_ICON[t]} <span>${esc(L(TAB_KEY[t]))}</span></button>`).join('')}</nav>
-    ${tab === 'live' ? `<button class="btn small ghost" id="refresh" title="${esc(L('refreshNow'))}">🔄</button>` : ''}
+    ${tab === 'live' && me.tabs?.refresh !== false ? `<button class="btn small ghost" id="refresh" title="${esc(L('refreshNow'))}">🔄</button>` : ''}
     <span class="meta">${esc(me.guild ?? '')} · ${esc(me.world ?? '-')}${me.user ? ` · ${esc(me.user)}` : ''}${inActivity ? '' : ` · <a href="#" id="logout">${esc(L('logout'))}</a>`}</span>
   </header><main id="view"></main></div>`;
   document.getElementById('refresh')?.addEventListener('click', () => void manualRefresh());
@@ -125,8 +125,8 @@ function renderShell() {
 function tabs(): Tab[] {
   const t = me?.tabs;
   if (!t) return ['live', 'map', 'troops'];
-  if (t.guest) return ['live', 'map'];
-  return ALL_TABS.filter((x) => x === 'live' || x === 'map' || x === 'mini' || t[x as 'troops' | 'alerts' | 'ops' | 'admin']);
+  if (t.guest) return (['live', 'map'] as Tab[]).filter((x) => t[x] !== false);
+  return ALL_TABS.filter((x) => x === 'admin' ? !!t.admin : t[x] !== false);
 }
 
 /** POST /api/live/refresh (server-side 10 s cooldown), then read the fresh snapshot. */
@@ -148,7 +148,7 @@ function toast(msg: string) {
 }
 
 function switchTab(t: Tab) {
-  if (!tabs().includes(t)) t = 'live';
+  if (!tabs().includes(t)) t = tabs()[0] ?? 'live';
   tab = t;
   if (!inActivity) history.replaceState(null, '', `/${t}`);
   drawLayer?.destroy(); drawLayer = null; mapView?.destroy(); mapView = null;
@@ -206,13 +206,16 @@ async function startMap() {
     ]);
     v.innerHTML = '';
     v.style.overflow = 'hidden';
+    const f = me.tabs;
     mapView = new MapView(v, data, { L, esc, lang, me: me.me, islands, units: me.units, onWantCommands: (on) => { if (on) void pollLive(); },
-      townInfo: me.tabs?.guest ? undefined : (id) => api<TownPanel>(`/api/town?id=${id}`).catch(() => null) });
+      townInfo: f?.guest ? undefined : (id) => api<TownPanel>(`/api/town?id=${id}`).catch(() => null),
+      features: { ruler: f?.ruler !== false, range: f?.range !== false, heatmap: f?.heatmap !== false, movements: f?.movements !== false } });
     drawLayer?.destroy();
     drawLayer = new DrawLayer(mapView, v.querySelector('.mapmain')!, { L, esc, get: (p) => apiRes(p, 'no-store'), post: apiPost });
     (window as unknown as { __gcDraw?: DrawLayer }).__gcDraw = drawLayer;
     (window as unknown as { __gcMap?: MapView }).__gcMap = mapView;
-    if (!lastLive) void pollLive();
+    const needLive = !f?.guest && (f?.movements !== false || f?.heatmap !== false || f?.live !== false || f?.mini !== false);
+    if (!lastLive && needLive) void pollLive();
     if (lastLive) mapView.setCommands(lastLive.commands);
   } catch (e) { fail(e); }
 }
@@ -261,7 +264,7 @@ function startAdmin() {
 async function startMini() {
   const v = document.getElementById('view')!;
   v.style.overflow = 'auto';
-  miniScreen = new MiniScreen(v, { L, esc, lang, units: me.units, onRefresh: () => void manualRefresh(), onFull: () => switchTab('live') });
+  miniScreen = new MiniScreen(v, { L, esc, lang, units: me.units, onRefresh: () => void manualRefresh(), onFull: () => switchTab(tabs().includes('live') ? 'live' : (tabs()[0] ?? 'mini')), canRefresh: me.tabs?.refresh !== false, canFull: me.tabs?.live !== false });
   if (lastLive) miniScreen.setData(lastLive);
   await pollLive();
 }

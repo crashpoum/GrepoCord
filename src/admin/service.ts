@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import type { Ctx } from '../services.js';
 import { config } from '../config.js';
 import { runtime, type BotBridge } from '../bridge.js';
-import { DEFAULT_SETTINGS, canDraw, canSee, grantExpiry, isActive, mayRun, sanitizeSettings, suggestLinks, type AdminSettings, type Grant, type TabId, type Viewer } from './settings.js';
+import { DEFAULT_SETTINGS, FEATURES, canDraw, canSee, grantExpiry, isActive, isFeature, mayRun, sanitizeSettings, suggestLinks, type AdminSettings, type FeatureId, type Grant, type Viewer } from './settings.js';
 import { confirmLink, linkState } from './linking.js';
 import { issueSession, type WebSession } from '../web/auth.js';
 import type { LiveHub } from '../web/live.js';
@@ -66,12 +66,13 @@ export class AdminService {
     const needRoles = !guest && !admin;
     return { userId: s.u, roles: needRoles ? await this.roles(s.g, s.u) : [], owner, admin, link: guest ? 'none' : linkState(this.ctx.store, s.g, s.u, world), guest };
   }
-  can(tab: TabId, v: Viewer, g: string) { return canSee(tab, v, this.settings(g), this.grants(g), this.now()); }
-  canDraw(v: Viewer, g: string) { return canDraw(v, this.settings(g)); }
-  /** Flags for /api/me: which tabs to show. */
+  can(tab: FeatureId, v: Viewer, g: string) { return canSee(tab, v, this.settings(g), this.grants(g), this.now()); }
+  canDraw(v: Viewer, g: string) { return canDraw(v, this.settings(g), this.grants(g), this.now()); }
+  /** Flags for /api/me: which tabs and tools to show. Guests always get live+map only. */
   async tabs(s: WebSession) {
     const v = await this.viewer(s);
-    return { troops: this.can('troops', v, s.g), alerts: this.can('alerts', v, s.g), ops: this.can('ops', v, s.g), admin: v.admin, owner: v.owner, draw: this.canDraw(v, s.g), guest: v.guest, link: v.link };
+    const flags = Object.fromEntries(FEATURES.map((f) => [f, v.guest ? f === 'live' || f === 'map' : this.can(f, v, s.g)])) as Record<FeatureId, boolean>;
+    return { ...flags, admin: v.admin, owner: v.owner, guest: v.guest, link: v.link };
   }
   /** Is this Discord user a bot admin here (owner or listed)? Used by the Approve/Reject buttons too. */
   isBotAdmin(g: string, u: string) { return this.isOwner(u) || this.ctx.store.isAdmin(g, u); }
@@ -155,7 +156,7 @@ export class AdminService {
       }
       case 'admins.remove': { const u = snow(b.userId); if (!u) return bad('user'); return store.removeAdmin(g, u) ? ok() : bad('notFound', 404); }
       case 'grants.add': {
-        const kind = b.kind === 'role' ? 'role' : 'user', target = snow(b.targetId), scope = ['troops', 'alerts', 'ops'].includes(String(b.scope)) ? String(b.scope) : 'ops';
+        const kind = b.kind === 'role' ? 'role' : 'user', target = snow(b.targetId), scope = isFeature(String(b.scope)) ? String(b.scope) : 'ops';
         if (!target) return bad('target');
         const exp = grantExpiry(b.preset, b.until, this.now());
         if (exp === 'bad') return bad('expiry');

@@ -12,6 +12,7 @@ import type { CachedFile, FileStore } from './data/official.js';
 import type { Activity } from './diff.js';
 import type { FeedConfig, FeedFilter, FeedType } from './feeds.js';
 import type { Lang } from './i18n.js';
+import type { FeatureId } from './admin/settings.js';
 
 export interface GuildConfig { guildId: string; world: string | null; lang: Lang; verifiedRoleId: string | null }
 export interface Link { guildId: string; userId: string; world: string; playerId: number; verifiedAt: number }
@@ -235,9 +236,9 @@ export class Store implements FileStore {
     return (this.db.prepare('SELECT * FROM admin_audit WHERE guild_id = ? ORDER BY id DESC LIMIT ?').all(guildId, limit) as Record<string, unknown>[])
       .map((r) => ({ id: Number(r.id), userId: String(r.user_id), userName: r.user_name == null ? null : String(r.user_name), action: String(r.action), detail: String(r.detail), at: Number(r.at) }));
   }
-  listGrants(guildId: string): { id: number; kind: 'user' | 'role'; targetId: string; scope: 'troops' | 'alerts' | 'ops'; expiresAt: number | null; createdBy: string; createdAt: number }[] {
+  listGrants(guildId: string): { id: number; kind: 'user' | 'role'; targetId: string; scope: FeatureId; expiresAt: number | null; createdBy: string; createdAt: number }[] {
     return (this.db.prepare('SELECT * FROM access_grants WHERE guild_id = ? ORDER BY id').all(guildId) as Record<string, unknown>[])
-      .map((r) => ({ id: Number(r.id), kind: r.kind === 'role' ? 'role' : 'user', targetId: String(r.target_id), scope: (['troops', 'alerts', 'ops'].includes(String(r.scope)) ? r.scope : 'ops') as 'ops', expiresAt: r.expires_at == null ? null : Number(r.expires_at), createdBy: String(r.created_by), createdAt: Number(r.created_at) }));
+      .map((r) => ({ id: Number(r.id), kind: r.kind === 'role' ? 'role' : 'user', targetId: String(r.target_id), scope: (['live', 'map', 'mini', 'troops', 'alerts', 'ops', 'draw', 'ruler', 'range', 'heatmap', 'movements', 'refresh'].includes(String(r.scope)) ? r.scope : 'ops') as import('./admin/settings.js').FeatureId, expiresAt: r.expires_at == null ? null : Number(r.expires_at), createdBy: String(r.created_by), createdAt: Number(r.created_at) }));
   }
   addGrant(g: { guildId: string; kind: 'user' | 'role'; targetId: string; scope: string; expiresAt: number | null; createdBy: string; createdAt: number }): number {
     this.db.prepare('DELETE FROM access_grants WHERE guild_id = ? AND kind = ? AND target_id = ? AND scope = ?').run(g.guildId, g.kind, g.targetId, g.scope);
