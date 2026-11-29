@@ -28,12 +28,12 @@ export class MarksService {
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
   purge(): number {
     const n = this.store.purgeExpiredMarks(this.now());
-    if (n) for (const k of [...this.revs.keys()]) this.revs.set(k, Math.max(this.now(), this.revs.get(k)! + 1)); // expired shapes disappear on every viewer's next poll
+    if (n) for (const k of [...this.revs.keys()]) this.revs.set(k, Math.max(this.now(), (this.revs.get(k) ?? 0) + 1)); // expired shapes disappear on every viewer's next poll
     return n;
   }
 
-  rev(guildId: string, world: string): number {
-    const k = `${guildId}:${world}`;
+  rev(guildId: string, world: string, teamId: number | null = null): number {
+    const k = `${guildId}:${world}:${teamId ?? 0}`;
     const ne = this.nextExp.get(k);
     if (ne !== undefined && this.now() >= ne) { this.nextExp.delete(k); this.bump(guildId, world); }
     let r = this.revs.get(k);
@@ -41,8 +41,8 @@ export class MarksService {
     return r;
   }
   /** Force every viewer to reload the shapes (admin "clear all"). */
-  touch(guildId: string, world: string) { this.bump(guildId, world); }
-  private bump(guildId: string, world: string) { const k = `${guildId}:${world}`; this.revs.set(k, Math.max(this.now(), (this.revs.get(k) ?? 0) + 1)); }
+  touch(guildId: string, world: string, teamId: number | null = null) { this.bump(guildId, world, teamId); }
+  private bump(guildId: string, world: string, teamId: number | null = null) { const k = `${guildId}:${world}:${teamId ?? 0}`; this.revs.set(k, Math.max(this.now(), (this.revs.get(k) ?? 0) + 1)); }
 
   async isManager(guildId: string, userId: string): Promise<boolean> {
     const k = `${guildId}:${userId}`; const c = this.managers.get(k);
@@ -54,14 +54,15 @@ export class MarksService {
   }
 
   /** Current shapes, or null when the client already has revision `since`. */
-  async view(guildId: string, world: string, userId: string, since?: number): Promise<MarksView | null> {
-    const rev = this.rev(guildId, world);
+  async view(guildId: string, world: string, userId: string, since?: number, teamId: number | null = null): Promise<MarksView | null> {
+    const rev = this.rev(guildId, world, teamId);
     if (since === rev) return null;
     const now = this.now();
     // Expired shapes vanish within a poll even before the next purge: re-check the earliest expiry.
-    const marks: Mark[] = this.store.listMarks(guildId, world, now).map((m) => ({ id: m.id, kind: m.kind as MarkKind, color: m.color, width: m.width, pts: m.pts, text: m.text, author: m.author, mine: m.userId === userId, createdAt: m.createdAt, expiresAt: m.expiresAt }));
+    const marks: Mark[] = this.store.listMarks(guildId, world, now, teamId).map((m) => ({ id: m.id, kind: m.kind as MarkKind, color: m.color, width: m.width, pts: m.pts, text: m.text, author: m.author, mine: m.userId === userId, createdAt: m.createdAt, expiresAt: m.expiresAt }));
     const next = marks.reduce((a, m) => Math.min(a, m.expiresAt), Infinity);
-    if (next !== Infinity) this.nextExp.set(`${guildId}:${world}`, next); else this.nextExp.delete(`${guildId}:${world}`);
+    const nk = `${guildId}:${world}:${teamId ?? 0}`;
+    if (next !== Infinity) this.nextExp.set(nk, next); else this.nextExp.delete(nk);
     return { rev, marks, canClearAll: await this.isManager(guildId, userId), limits: MARK_LIMITS };
   }
 
@@ -74,20 +75,20 @@ export class MarksService {
     return true;
   }
 
-  create(guildId: string, world: string, userId: string, author: string, body: unknown): MarksResult {
+  create(guildId: string, world: string, userId: string, author: string, body: unknown, teamId: number | null = null): MarksResult {
     if (!this.rateOk(userId)) return { status: 429, err: 'web.marks.rate' };
     const v = validateMark(body);
     if (!v.ok) return { status: 400, err: 'web.marks.invalid' };
     const now = this.now();
-    if (this.store.countMarks(guildId, world, now) >= MARK_LIMITS.perGuild) return { status: 409, err: 'web.marks.full', vars: { n: MARK_LIMITS.perGuild } };
-    if (this.store.countMarks(guildId, world, now, userId) >= MARK_LIMITS.perUser) return { status: 409, err: 'web.marks.userFull', vars: { n: MARK_LIMITS.perUser } };
+    if (this.store.countMarks(guildId, world, now, undefined, teamId) >= MARK_LIMITS.perGuild) return { status: 409, err: 'web.marks.full', vars: { n: MARK_LIMITS.perGuild } };
+    if (this.store.countMarks(guildId, world, now, userId, teamId) >= MARK_LIMITS.perUser) return { status: 409, err: 'web.marks.userFull', vars: { n: MARK_LIMITS.perUser } };
     const m = v.m;
     const name = (author || 'Discord user').replace(/[\u0000-\u001f<>]/g, '').slice(0, 40);
     const expiresAt = now + MARK_TTL[m.ttl] * 1000;
-    const id = this.store.addMark({ guildId, world, userId, author: name, kind: m.kind, color: m.color, width: m.width, pts: m.pts, text: m.text ?? '', createdAt: now, expiresAt });
-    this.bump(guildId, world);
+    const id = this.store.addMark({ guildId, world, userId, author: name, kind: m.kind, color: m.color, width: m.width, pts: m.pts, text: m.text ?? '', createdAt: now, expiresAt, teamId });
+    this.bump(guildId, world, teamId);
     const mark: Mark = { id, kind: m.kind, color: m.color, width: m.width, pts: m.pts, text: m.text ?? '', author: name, mine: true, createdAt: now, expiresAt };
-    return { status: 201, body: { mark, rev: this.rev(guildId, world) } };
+    return { status: 201, body: { mark, rev: this.rev(guildId, world, teamId) } };
   }
 
   async remove(guildId: string, world: string, userId: string, id: unknown): Promise<MarksResult> {
@@ -101,11 +102,11 @@ export class MarksService {
     return { status: 200, body: { ok: true, rev: this.rev(guildId, world) } };
   }
 
-  async clear(guildId: string, world: string, userId: string, all: boolean): Promise<MarksResult> {
+  async clear(guildId: string, world: string, userId: string, all: boolean, teamId: number | null = null): Promise<MarksResult> {
     if (!this.rateOk(userId)) return { status: 429, err: 'web.marks.rate' };
     if (all && !(await this.isManager(guildId, userId))) return { status: 403, err: 'web.marks.denied' };
-    const removed = this.store.clearMarks(guildId, world, all ? null : userId);
-    this.bump(guildId, world);
-    return { status: 200, body: { ok: true, removed, rev: this.rev(guildId, world) } };
+    const removed = this.store.clearMarks(guildId, world, all ? null : userId, teamId);
+    this.bump(guildId, world, teamId);
+    return { status: 200, body: { ok: true, removed, rev: this.rev(guildId, world, teamId) } };
   }
 }

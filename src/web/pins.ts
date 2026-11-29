@@ -12,17 +12,17 @@ export class PinsService {
   private writes = new Map<string, number[]>();
   constructor(private store: Store, private now: () => number = Date.now) {}
 
-  list(guildId: string, world: string, userId: string, ops: PinOp[] = []): Pin[] {
+  list(guildId: string, world: string, userId: string, ops: PinOp[] = [], teamId: number | null = null): Pin[] {
     const labels = new Map(ops.map((o) => [o.id, o.label]));
-    return this.store.listPins(guildId, world).map((p) => ({
+    return this.store.listPins(guildId, world, teamId).map((p) => ({
       id: p.id, x: p.x, y: p.y, note: p.note, color: p.color, opsId: p.opsId,
       opsLabel: p.opsId ? labels.get(p.opsId) ?? p.opsId : null,
       author: p.author, mine: p.userId === userId, createdAt: p.createdAt, updatedAt: p.updatedAt,
     }));
   }
 
-  view(guildId: string, world: string, userId: string, canEdit: boolean, canModerate: boolean, ops: PinOp[]): PinsView {
-    return { pins: this.list(guildId, world, userId, ops), canEdit, canModerate, ops };
+  view(guildId: string, world: string, userId: string, canEdit: boolean, canModerate: boolean, ops: PinOp[], teamId: number | null = null): PinsView {
+    return { pins: this.list(guildId, world, userId, ops, teamId), canEdit, canModerate, ops };
   }
 
   private rateOk(userId: string): boolean {
@@ -37,9 +37,10 @@ export class PinsService {
     if (!v.ok) return { status: 400, err: 'web.pins.invalid' };
     if (!this.rateOk(userId)) return { status: 429, err: 'web.pins.rate' };
     const now = this.now();
-    if (this.store.countPins(guildId, world) >= PIN_LIMITS.perGuild) return { status: 409, err: 'web.pins.full', vars: { n: PIN_LIMITS.perGuild } };
-    if (this.store.countPins(guildId, world, userId) >= PIN_LIMITS.perUser) return { status: 409, err: 'web.pins.userFull', vars: { n: PIN_LIMITS.perUser } };
-    const id = this.store.addPin({ guildId, world, userId, author, ...v.p, createdAt: now, updatedAt: now });
+    const teamId = Number.isInteger(Number((body as { teamId?: unknown }).teamId)) && Number((body as { teamId?: unknown }).teamId) > 0 ? Number((body as { teamId?: unknown }).teamId) : null;
+    if (this.store.countPins(guildId, world, undefined, teamId) >= PIN_LIMITS.perGuild) return { status: 409, err: 'web.pins.full', vars: { n: PIN_LIMITS.perGuild } };
+    if (this.store.countPins(guildId, world, userId, teamId) >= PIN_LIMITS.perUser) return { status: 409, err: 'web.pins.userFull', vars: { n: PIN_LIMITS.perUser } };
+    const id = this.store.addPin({ guildId, world, userId, author, ...v.p, createdAt: now, updatedAt: now, teamId });
     const pin: Pin = { id, ...v.p, opsLabel: v.p.opsId, author, mine: true, createdAt: now, updatedAt: now };
     return { status: 200, body: { ok: true, pin } };
   }

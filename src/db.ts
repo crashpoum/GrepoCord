@@ -103,10 +103,38 @@ CREATE TABLE IF NOT EXISTS announcements (id INTEGER PRIMARY KEY AUTOINCREMENT, 
 CREATE TABLE IF NOT EXISTS guest_links (id TEXT PRIMARY KEY, guild_id TEXT NOT NULL, label TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS player_hours (world TEXT NOT NULL, player_id INTEGER NOT NULL, hour INTEGER NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (world, player_id, hour));
 CREATE TABLE IF NOT EXISTS seen_members (guild_id TEXT NOT NULL, user_id TEXT NOT NULL, name TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (guild_id, user_id));
+CREATE TABLE IF NOT EXISTS op_teams (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL, world TEXT NOT NULL, name TEXT NOT NULL, color TEXT NOT NULL DEFAULT '#c45c26',
+  created_by TEXT NOT NULL, created_by_name TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, ends_at INTEGER NOT NULL,
+  closed_at INTEGER, status TEXT NOT NULL DEFAULT 'open', region TEXT, summary_json TEXT);
+CREATE INDEX IF NOT EXISTS op_teams_gw ON op_teams (guild_id, world, status);
+CREATE TABLE IF NOT EXISTS op_team_members (
+  team_id INTEGER NOT NULL, user_id TEXT NOT NULL, user_name TEXT NOT NULL DEFAULT '', player_id INTEGER, player_name TEXT NOT NULL DEFAULT '',
+  added_at INTEGER NOT NULL, PRIMARY KEY (team_id, user_id));
+CREATE INDEX IF NOT EXISTS op_team_members_user ON op_team_members (user_id);
+CREATE TABLE IF NOT EXISTS op_team_targets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, team_id INTEGER NOT NULL, town_id INTEGER NOT NULL, town_name TEXT NOT NULL DEFAULT '',
+  island_x INTEGER, island_y INTEGER, role TEXT NOT NULL DEFAULT 'take', assignees TEXT NOT NULL DEFAULT '[]', notes TEXT NOT NULL DEFAULT '',
+  added_by TEXT NOT NULL DEFAULT '', added_at INTEGER NOT NULL, UNIQUE(team_id, town_id));
+CREATE INDEX IF NOT EXISTS op_team_targets_team ON op_team_targets (team_id);
 `;
 
 /** Guild-scoped tables in the admin backup. Sync keys and synced data stay out (secrets / short-lived). */
-export const BACKUP_TABLES = ['guild_config', 'guild_settings', 'alliance_roles', 'feeds', 'links', 'war_sides', 'boards', 'threat_subs', 'bot_admins', 'bot_captains', 'access_grants', 'link_claims', 'announcements', 'guest_links', 'newspapers', 'map_marks', 'map_pins'] as const;
+export const BACKUP_TABLES = ['guild_config', 'guild_settings', 'alliance_roles', 'feeds', 'links', 'war_sides', 'boards', 'threat_subs', 'bot_admins', 'bot_captains', 'access_grants', 'link_claims', 'announcements', 'guest_links', 'newspapers', 'map_marks', 'map_pins', 'op_teams', 'op_team_members', 'op_team_targets'] as const;
+
+
+export interface OpTeamRow {
+  id: number; guildId: string; world: string; name: string; color: string;
+  createdBy: string; createdByName: string; createdAt: number; endsAt: number;
+  closedAt: number | null; status: string; region: string | null; summaryJson: string | null;
+}
+export interface OpTeamMemberRow {
+  teamId: number; userId: string; userName: string; playerId: number | null; playerName: string; addedAt: number;
+}
+export interface OpTeamTargetRow {
+  id: number; teamId: number; townId: number; townName: string; islandX: number | null; islandY: number | null;
+  role: string; assignees: string[]; notes: string; addedBy: string; addedAt: number;
+}
 
 export class Store implements FileStore {
   readonly db: DatabaseSync;
@@ -115,23 +143,41 @@ export class Store implements FileStore {
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
     this.db.exec(SCHEMA);
+    this.migrate();
+  }
+
+  /** Additive columns for existing databases (CREATE TABLE IF NOT EXISTS does not add columns). */
+  private hasColumn(table: string, col: string): boolean {
+    const cols = this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+    return cols.some((c) => c.name === col);
+  }
+  private migrate() {
+    if (!this.hasColumn('map_marks', 'team_id')) this.db.exec('ALTER TABLE map_marks ADD COLUMN team_id INTEGER');
+    if (!this.hasColumn('map_pins', 'team_id')) this.db.exec('ALTER TABLE map_pins ADD COLUMN team_id INTEGER');
+    this.db.exec('CREATE INDEX IF NOT EXISTS map_marks_team ON map_marks (guild_id, world, team_id)');
+    this.db.exec('CREATE INDEX IF NOT EXISTS map_pins_team ON map_pins (guild_id, world, team_id)');
   }
 
   // ---- map strategy markup (temporary shapes, world coordinates; see src/web/marksCore.ts)
-  addMark(m: { guildId: string; world: string; userId: string; author: string; kind: string; color: string; width: number; pts: number[]; text: string; createdAt: number; expiresAt: number }): number {
-    const r = this.db.prepare('INSERT INTO map_marks (guild_id, world, user_id, author, kind, color, width, pts, text, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(m.guildId, m.world, m.userId, m.author, m.kind, m.color, m.width, JSON.stringify(m.pts), m.text, m.createdAt, m.expiresAt);
+  addMark(m: { guildId: string; world: string; userId: string; author: string; kind: string; color: string; width: number; pts: number[]; text: string; createdAt: number; expiresAt: number; teamId?: number | null }): number {
+    const r = this.db.prepare('INSERT INTO map_marks (guild_id, world, user_id, author, kind, color, width, pts, text, created_at, expires_at, team_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(m.guildId, m.world, m.userId, m.author, m.kind, m.color, m.width, JSON.stringify(m.pts), m.text, m.createdAt, m.expiresAt, m.teamId ?? null);
     return Number(r.lastInsertRowid);
   }
-  listMarks(guildId: string, world: string, now: number): { id: number; userId: string; author: string; kind: string; color: string; width: number; pts: number[]; text: string; createdAt: number; expiresAt: number }[] {
-    const rows = this.db.prepare('SELECT * FROM map_marks WHERE guild_id = ? AND world = ? AND expires_at > ? ORDER BY id').all(guildId, world, now) as Record<string, unknown>[];
+  listMarks(guildId: string, world: string, now: number, teamId: number | null = null): { id: number; userId: string; author: string; kind: string; color: string; width: number; pts: number[]; text: string; createdAt: number; expiresAt: number; teamId: number | null }[] {
+    const rows = (teamId == null
+      ? this.db.prepare('SELECT * FROM map_marks WHERE guild_id = ? AND world = ? AND expires_at > ? AND team_id IS NULL ORDER BY id').all(guildId, world, now)
+      : this.db.prepare('SELECT * FROM map_marks WHERE guild_id = ? AND world = ? AND expires_at > ? AND team_id = ? ORDER BY id').all(guildId, world, now, teamId)) as Record<string, unknown>[];
     return rows.map((r) => ({ id: Number(r.id), userId: String(r.user_id), author: String(r.author), kind: String(r.kind), color: String(r.color), width: Number(r.width),
-      pts: (() => { try { return JSON.parse(String(r.pts)) as number[]; } catch { return []; } })(), text: String(r.text ?? ''), createdAt: Number(r.created_at), expiresAt: Number(r.expires_at) }));
+      pts: (() => { try { return JSON.parse(String(r.pts)) as number[]; } catch { return []; } })(), text: String(r.text ?? ''), createdAt: Number(r.created_at), expiresAt: Number(r.expires_at),
+      teamId: r.team_id == null ? null : Number(r.team_id) }));
   }
-  countMarks(guildId: string, world: string, now: number, userId?: string): number {
+  countMarks(guildId: string, world: string, now: number, userId?: string, teamId: number | null = null): number {
+    const scope = teamId == null ? 'AND team_id IS NULL' : 'AND team_id = ?';
+    const args = teamId == null ? [guildId, world, now] : [guildId, world, now, teamId];
     const r = userId
-      ? this.db.prepare('SELECT COUNT(*) AS n FROM map_marks WHERE guild_id = ? AND world = ? AND expires_at > ? AND user_id = ?').get(guildId, world, now, userId)
-      : this.db.prepare('SELECT COUNT(*) AS n FROM map_marks WHERE guild_id = ? AND world = ? AND expires_at > ?').get(guildId, world, now);
+      ? this.db.prepare(`SELECT COUNT(*) AS n FROM map_marks WHERE guild_id = ? AND world = ? AND expires_at > ? ${scope} AND user_id = ?`).get(...args, userId)
+      : this.db.prepare(`SELECT COUNT(*) AS n FROM map_marks WHERE guild_id = ? AND world = ? AND expires_at > ? ${scope}`).get(...args);
     return Number((r as { n: number }).n);
   }
   /** Delete one shape; `userId` null = any author (managers). */
@@ -141,33 +187,42 @@ export class Store implements FileStore {
       : this.db.prepare('DELETE FROM map_marks WHERE id = ? AND guild_id = ? AND world = ?').run(id, guildId, world);
     return Number(r.changes) > 0;
   }
-  /** Clear the guild+world's shapes; `userId` = only that author's. Returns how many were removed. */
-  clearMarks(guildId: string, world: string, userId: string | null): number {
+  /** Clear guild-wide (or team-scoped) shapes; `userId` = only that author's. Returns how many were removed. */
+  clearMarks(guildId: string, world: string, userId: string | null, teamId: number | null = null): number {
+    const scope = teamId == null ? 'AND team_id IS NULL' : 'AND team_id = ?';
+    const extra = teamId == null ? [] : [teamId];
     const r = userId
-      ? this.db.prepare('DELETE FROM map_marks WHERE guild_id = ? AND world = ? AND user_id = ?').run(guildId, world, userId)
-      : this.db.prepare('DELETE FROM map_marks WHERE guild_id = ? AND world = ?').run(guildId, world);
+      ? this.db.prepare(`DELETE FROM map_marks WHERE guild_id = ? AND world = ? AND user_id = ? ${scope}`).run(guildId, world, userId, ...extra)
+      : this.db.prepare(`DELETE FROM map_marks WHERE guild_id = ? AND world = ? ${scope}`).run(guildId, world, ...extra);
     return Number(r.changes);
+  }
+  deleteMarksForTeam(teamId: number): number {
+    return Number(this.db.prepare('DELETE FROM map_marks WHERE team_id = ?').run(teamId).changes);
   }
   purgeExpiredMarks(now: number): number { return Number(this.db.prepare('DELETE FROM map_marks WHERE expires_at <= ?').run(now).changes); }
 
   // ---- shared map pins (persistent markers with notes; see src/web/pinsCore.ts)
-  addPin(m: { guildId: string; world: string; userId: string; author: string; x: number; y: number; note: string; color: string; opsId: string | null; createdAt: number; updatedAt: number }): number {
-    const r = this.db.prepare('INSERT INTO map_pins (guild_id, world, user_id, author, x, y, note, color, ops_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(m.guildId, m.world, m.userId, m.author, m.x, m.y, m.note, m.color, m.opsId, m.createdAt, m.updatedAt);
+  addPin(m: { guildId: string; world: string; userId: string; author: string; x: number; y: number; note: string; color: string; opsId: string | null; createdAt: number; updatedAt: number; teamId?: number | null }): number {
+    const r = this.db.prepare('INSERT INTO map_pins (guild_id, world, user_id, author, x, y, note, color, ops_id, created_at, updated_at, team_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(m.guildId, m.world, m.userId, m.author, m.x, m.y, m.note, m.color, m.opsId, m.createdAt, m.updatedAt, m.teamId ?? null);
     return Number(r.lastInsertRowid);
   }
-  listPins(guildId: string, world: string): { id: number; userId: string; author: string; x: number; y: number; note: string; color: string; opsId: string | null; createdAt: number; updatedAt: number }[] {
-    const rows = this.db.prepare('SELECT * FROM map_pins WHERE guild_id = ? AND world = ? ORDER BY id').all(guildId, world) as Record<string, unknown>[];
+  listPins(guildId: string, world: string, teamId: number | null = null): { id: number; userId: string; author: string; x: number; y: number; note: string; color: string; opsId: string | null; createdAt: number; updatedAt: number; teamId: number | null }[] {
+    const rows = (teamId == null
+      ? this.db.prepare('SELECT * FROM map_pins WHERE guild_id = ? AND world = ? AND team_id IS NULL ORDER BY id').all(guildId, world)
+      : this.db.prepare('SELECT * FROM map_pins WHERE guild_id = ? AND world = ? AND team_id = ? ORDER BY id').all(guildId, world, teamId)) as Record<string, unknown>[];
     return rows.map((r) => ({
       id: Number(r.id), userId: String(r.user_id), author: String(r.author), x: Number(r.x), y: Number(r.y),
       note: String(r.note ?? ''), color: String(r.color), opsId: r.ops_id == null || r.ops_id === '' ? null : String(r.ops_id),
-      createdAt: Number(r.created_at), updatedAt: Number(r.updated_at),
+      createdAt: Number(r.created_at), updatedAt: Number(r.updated_at), teamId: r.team_id == null ? null : Number(r.team_id),
     }));
   }
-  countPins(guildId: string, world: string, userId?: string): number {
+  countPins(guildId: string, world: string, userId?: string, teamId: number | null = null): number {
+    const scope = teamId == null ? 'AND team_id IS NULL' : 'AND team_id = ?';
+    const args = teamId == null ? [guildId, world] : [guildId, world, teamId];
     const r = userId
-      ? this.db.prepare('SELECT COUNT(*) AS n FROM map_pins WHERE guild_id = ? AND world = ? AND user_id = ?').get(guildId, world, userId)
-      : this.db.prepare('SELECT COUNT(*) AS n FROM map_pins WHERE guild_id = ? AND world = ?').get(guildId, world);
+      ? this.db.prepare(`SELECT COUNT(*) AS n FROM map_pins WHERE guild_id = ? AND world = ? ${scope} AND user_id = ?`).get(...args, userId)
+      : this.db.prepare(`SELECT COUNT(*) AS n FROM map_pins WHERE guild_id = ? AND world = ? ${scope}`).get(...args);
     return Number((r as { n: number }).n);
   }
   updatePin(guildId: string, world: string, id: number, userId: string | null, u: { x: number; y: number; note: string; color: string; opsId: string | null; updatedAt: number }): boolean {
@@ -183,6 +238,9 @@ export class Store implements FileStore {
       ? this.db.prepare('DELETE FROM map_pins WHERE id = ? AND guild_id = ? AND world = ? AND user_id = ?').run(id, guildId, world, userId)
       : this.db.prepare('DELETE FROM map_pins WHERE id = ? AND guild_id = ? AND world = ?').run(id, guildId, world);
     return Number(r.changes) > 0;
+  }
+  deletePinsForTeam(teamId: number): number {
+    return Number(this.db.prepare('DELETE FROM map_pins WHERE team_id = ?').run(teamId).changes);
   }
 
   // ---- data sync: troops (latest snapshot per player; key is stored hashed)
@@ -783,5 +841,108 @@ export class Store implements FileStore {
   bumpAiUsage(day: string, model: string, by = 1) {
     this.db.prepare('INSERT INTO ai_usage (day, model, count) VALUES (?, ?, ?) ON CONFLICT(day, model) DO UPDATE SET count = count + excluded.count').run(day, model, by);
     this.db.prepare('DELETE FROM ai_usage WHERE day < ?').run(new Date(Date.parse(`${day}T00:00:00Z`) - 14 * 86_400_000).toISOString().slice(0, 10));
+  }
+
+
+  // ---- operation teams
+  createOpTeam(t: { guildId: string; world: string; name: string; color: string; createdBy: string; createdByName: string; createdAt: number; endsAt: number; region: string | null }): number {
+    const r = this.db.prepare(`INSERT INTO op_teams (guild_id, world, name, color, created_by, created_by_name, created_at, ends_at, status, region)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`).run(t.guildId, t.world, t.name, t.color, t.createdBy, t.createdByName, t.createdAt, t.endsAt, t.region);
+    return Number(r.lastInsertRowid);
+  }
+  getOpTeam(id: number): OpTeamRow | null {
+    const r = this.db.prepare('SELECT * FROM op_teams WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    return r ? this.rowToOpTeam(r) : null;
+  }
+  listOpTeams(guildId: string, world?: string | null): OpTeamRow[] {
+    const rows = (world
+      ? this.db.prepare('SELECT * FROM op_teams WHERE guild_id = ? AND world = ? ORDER BY status = \'open\' DESC, ends_at ASC, id DESC').all(guildId, world)
+      : this.db.prepare('SELECT * FROM op_teams WHERE guild_id = ? ORDER BY status = \'open\' DESC, ends_at ASC, id DESC').all(guildId)) as Record<string, unknown>[];
+    return rows.map((r) => this.rowToOpTeam(r));
+  }
+  listOpenOpTeamsPastEnd(nowSec: number): OpTeamRow[] {
+    return (this.db.prepare("SELECT * FROM op_teams WHERE status = 'open' AND ends_at <= ?").all(nowSec) as Record<string, unknown>[]).map((r) => this.rowToOpTeam(r));
+  }
+  listArchivedOpTeams(): OpTeamRow[] {
+    return (this.db.prepare("SELECT * FROM op_teams WHERE status != 'open'").all() as Record<string, unknown>[]).map((r) => this.rowToOpTeam(r));
+  }
+  updateOpTeam(id: number, u: { name?: string; color?: string; endsAt?: number; region?: string | null }): boolean {
+    const cur = this.getOpTeam(id);
+    if (!cur) return false;
+    const name = u.name ?? cur.name;
+    const color = u.color ?? cur.color;
+    const endsAt = u.endsAt ?? cur.endsAt;
+    const region = u.region !== undefined ? u.region : cur.region;
+    return Number(this.db.prepare('UPDATE op_teams SET name = ?, color = ?, ends_at = ?, region = ? WHERE id = ?').run(name, color, endsAt, region, id).changes) > 0;
+  }
+  closeOpTeam(id: number, status: 'closed' | 'expired', closedAt: number, summaryJson: string): boolean {
+    return Number(this.db.prepare("UPDATE op_teams SET status = ?, closed_at = ?, summary_json = ? WHERE id = ? AND status = 'open'").run(status, closedAt, summaryJson, id).changes) > 0;
+  }
+  deleteOpTeam(id: number): void {
+    this.db.prepare('DELETE FROM op_team_targets WHERE team_id = ?').run(id);
+    this.db.prepare('DELETE FROM op_team_members WHERE team_id = ?').run(id);
+    this.db.prepare('DELETE FROM map_marks WHERE team_id = ?').run(id);
+    this.db.prepare('DELETE FROM map_pins WHERE team_id = ?').run(id);
+    this.db.prepare('DELETE FROM op_teams WHERE id = ?').run(id);
+  }
+  addOpTeamMember(m: { teamId: number; userId: string; userName: string; playerId: number | null; playerName: string; addedAt: number }): void {
+    this.db.prepare(`INSERT INTO op_team_members (team_id, user_id, user_name, player_id, player_name, added_at) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(team_id, user_id) DO UPDATE SET user_name=excluded.user_name, player_id=COALESCE(excluded.player_id, op_team_members.player_id), player_name=CASE WHEN excluded.player_name != '' THEN excluded.player_name ELSE op_team_members.player_name END`)
+      .run(m.teamId, m.userId, m.userName, m.playerId, m.playerName, m.addedAt);
+  }
+  removeOpTeamMember(teamId: number, userId: string): boolean {
+    return Number(this.db.prepare('DELETE FROM op_team_members WHERE team_id = ? AND user_id = ?').run(teamId, userId).changes) > 0;
+  }
+  listOpTeamMembers(teamId: number): OpTeamMemberRow[] {
+    return (this.db.prepare('SELECT * FROM op_team_members WHERE team_id = ? ORDER BY user_name COLLATE NOCASE, user_id').all(teamId) as Record<string, unknown>[]).map((r) => ({
+      teamId, userId: String(r.user_id), userName: String(r.user_name ?? ''), playerId: r.player_id == null ? null : Number(r.player_id),
+      playerName: String(r.player_name ?? ''), addedAt: Number(r.added_at),
+    }));
+  }
+  addOpTeamTarget(t: { teamId: number; townId: number; townName: string; islandX: number | null; islandY: number | null; role: string; assignees: string[]; notes: string; addedBy: string; addedAt: number }): number | null {
+    try {
+      const r = this.db.prepare(`INSERT INTO op_team_targets (team_id, town_id, town_name, island_x, island_y, role, assignees, notes, added_by, added_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(t.teamId, t.townId, t.townName, t.islandX, t.islandY, t.role, JSON.stringify(t.assignees), t.notes, t.addedBy, t.addedAt);
+      return Number(r.lastInsertRowid);
+    } catch {
+      return null;
+    }
+  }
+  updateOpTeamTarget(id: number, teamId: number, u: { role?: string; assignees?: string[]; notes?: string; townName?: string }): boolean {
+    const cur = this.getOpTeamTarget(id, teamId);
+    if (!cur) return false;
+    const role = u.role ?? cur.role;
+    const assignees = u.assignees ?? cur.assignees;
+    const notes = u.notes ?? cur.notes;
+    const townName = u.townName ?? cur.townName;
+    return Number(this.db.prepare('UPDATE op_team_targets SET role = ?, assignees = ?, notes = ?, town_name = ? WHERE id = ? AND team_id = ?')
+      .run(role, JSON.stringify(assignees), notes, townName, id, teamId).changes) > 0;
+  }
+  getOpTeamTarget(id: number, teamId: number): OpTeamTargetRow | null {
+    const r = this.db.prepare('SELECT * FROM op_team_targets WHERE id = ? AND team_id = ?').get(id, teamId) as Record<string, unknown> | undefined;
+    return r ? this.rowToOpTarget(r) : null;
+  }
+  removeOpTeamTarget(id: number, teamId: number): boolean {
+    return Number(this.db.prepare('DELETE FROM op_team_targets WHERE id = ? AND team_id = ?').run(id, teamId).changes) > 0;
+  }
+  listOpTeamTargets(teamId: number): OpTeamTargetRow[] {
+    return (this.db.prepare('SELECT * FROM op_team_targets WHERE team_id = ? ORDER BY id').all(teamId) as Record<string, unknown>[]).map((r) => this.rowToOpTarget(r));
+  }
+  private rowToOpTeam(r: Record<string, unknown>): OpTeamRow {
+    return {
+      id: Number(r.id), guildId: String(r.guild_id), world: String(r.world), name: String(r.name), color: String(r.color),
+      createdBy: String(r.created_by), createdByName: String(r.created_by_name ?? ''), createdAt: Number(r.created_at),
+      endsAt: Number(r.ends_at), closedAt: r.closed_at == null ? null : Number(r.closed_at), status: String(r.status),
+      region: r.region == null || r.region === '' ? null : String(r.region), summaryJson: r.summary_json == null ? null : String(r.summary_json),
+    };
+  }
+  private rowToOpTarget(r: Record<string, unknown>): OpTeamTargetRow {
+    let assignees: string[] = [];
+    try { const a = JSON.parse(String(r.assignees ?? '[]')); if (Array.isArray(a)) assignees = a.map((x) => String(x)); } catch { assignees = []; }
+    return {
+      id: Number(r.id), teamId: Number(r.team_id), townId: Number(r.town_id), townName: String(r.town_name ?? ''),
+      islandX: r.island_x == null ? null : Number(r.island_x), islandY: r.island_y == null ? null : Number(r.island_y),
+      role: String(r.role), assignees, notes: String(r.notes ?? ''), addedBy: String(r.added_by ?? ''), addedAt: Number(r.added_at),
+    };
   }
 }

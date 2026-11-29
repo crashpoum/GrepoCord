@@ -1,0 +1,297 @@
+/**
+ * Pure helpers for operation teams: validation, visibility, conflict detection, expiry and end-of-op summaries.
+ * Shared by the service, the web tab, and tests. No I/O.
+ */
+
+export type TeamStatus = 'open' | 'closed' | 'expired';
+export type TargetRole = 'clear' | 'take' | 'support' | 'fake';
+export const TARGET_ROLES: readonly TargetRole[] = ['clear', 'take', 'support', 'fake'];
+export const TEAM_STATUSES: readonly TeamStatus[] = ['open', 'closed', 'expired'];
+
+export type TeamRegion = { x0: number; y0: number; x1: number; y1: number };
+
+export type LandingKind = 'attack' | 'support' | 'takeover' | 'spy' | 'other';
+
+export interface Landing {
+  id: string;
+  at: number;
+  kind: LandingKind;
+  /** Planned role when this landing comes from a team target or a tagged op. */
+  role?: TargetRole;
+  townId: number;
+  fromTownId?: number;
+  player?: string;
+  playerId?: number;
+  memberUserId?: string;
+  source: 'live' | 'op';
+  status?: 'scheduled' | 'sent' | 'failed';
+  label?: string;
+}
+
+export type ConflictKind = 'take_before_clear' | 'too_close' | 'support_after_attack';
+
+export interface Conflict {
+  kind: ConflictKind;
+  townId: number;
+  a: string;
+  b: string;
+  at: number;
+  gap?: number;
+}
+
+export interface TeamSummaryTarget {
+  townId: number;
+  name: string;
+  role: TargetRole;
+  outcome: 'taken' | 'lost' | 'unknown';
+}
+export interface TeamSummaryMember { userId: string; name: string; sent: number; failed: number }
+export interface TeamSummary {
+  closedAt: number;
+  reason: 'closed' | 'expired';
+  targets: TeamSummaryTarget[];
+  members: TeamSummaryMember[];
+  conflicts: Conflict[];
+}
+
+export const TEAM_LIMITS = {
+  name: 60,
+  members: 50,
+  targets: 80,
+  notes: 400,
+  archiveDaysMin: 1,
+  archiveDaysMax: 365,
+  archiveDaysDefault: 30,
+  gapSecMin: 0,
+  gapSecMax: 600,
+  gapSecDefault: 10,
+} as const;
+
+const HEX = /^#[0-9a-fA-F]{6}$/;
+
+export function isTargetRole(s: unknown): s is TargetRole {
+  return typeof s === 'string' && (TARGET_ROLES as readonly string[]).includes(s);
+}
+
+export function parseTeamColor(v: unknown, fallback = '#c45c26'): string {
+  return typeof v === 'string' && HEX.test(v) ? v.toLowerCase() : fallback;
+}
+
+export function sanitizeTeamName(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const s = v.replace(/[\u0000-\u001f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, TEAM_LIMITS.name);
+  return s.length ? s : null;
+}
+
+export function sanitizeNotes(v: unknown): string {
+  if (typeof v !== 'string') return '';
+  return v.replace(/[\u0000-\u001f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, TEAM_LIMITS.notes);
+}
+
+export function normalizeRegion(v: unknown): TeamRegion | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  const nums = [o.x0, o.y0, o.x1, o.y1].map((n) => (typeof n === 'number' && Number.isFinite(n) ? n : NaN));
+  if (nums.some((n) => !Number.isFinite(n))) return null;
+  const [x0, y0, x1, y1] = nums;
+  const a = { x0: Math.min(x0, x1), y0: Math.min(y0, y1), x1: Math.max(x0, x1), y1: Math.max(y0, y1) };
+  if (a.x1 - a.x0 < 0.5 && a.y1 - a.y0 < 0.5) return null;
+  return a;
+}
+
+export function inRegion(x: number, y: number, r: TeamRegion): boolean {
+  return x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1;
+}
+
+export function parseEndsAt(v: unknown): number | null {
+  if (typeof v === 'number' && Number.isFinite(v)) {
+    const n = v > 1e12 ? Math.round(v / 1000) : Math.round(v);
+    return n > 0 ? n : null;
+  }
+  if (typeof v === 'string' && v.trim()) {
+    const t = Date.parse(v);
+    if (Number.isFinite(t)) return Math.round(t / 1000);
+  }
+  return null;
+}
+
+/** Owner, admin, or a captain with create-teams may see every team; otherwise only members. */
+export function canViewTeam(
+  userId: string,
+  memberIds: Iterable<string>,
+  flags: { admin?: boolean; owner?: boolean; captainCreate?: boolean },
+): boolean {
+  if (flags.owner || flags.admin || flags.captainCreate) return true;
+  for (const id of memberIds) if (id === userId) return true;
+  return false;
+}
+
+/** Extend, close, or edit team meta: creator, admins, owner, or a captain with the create-teams permission. */
+export function canManageTeam(
+  userId: string,
+  createdBy: string,
+  flags: { admin?: boolean; owner?: boolean; captainCreate?: boolean },
+): boolean {
+  if (flags.owner || flags.admin || flags.captainCreate) return true;
+  return userId === createdBy;
+}
+
+export function canCreateTeam(flags: { admin?: boolean; owner?: boolean; captain?: boolean; createTeams?: boolean }): boolean {
+  return !!(flags.owner || flags.admin || (flags.captain && flags.createTeams));
+}
+
+export function shouldExpire(status: TeamStatus, endsAt: number, nowSec: number): boolean {
+  return status === 'open' && endsAt <= nowSec;
+}
+
+export function shouldPurge(status: TeamStatus, closedAt: number | null, nowSec: number, archiveDays: number): boolean {
+  if (status === 'open' || closedAt == null) return false;
+  const days = Math.min(TEAM_LIMITS.archiveDaysMax, Math.max(TEAM_LIMITS.archiveDaysMin, Math.round(archiveDays)));
+  return closedAt <= nowSec - days * 86400;
+}
+
+export function landingKindFromLive(type: string, sub = ''): LandingKind {
+  const t = (type || '').toLowerCase();
+  const s = (sub || '').toLowerCase();
+  if (t.includes('support') || t === 'support') return 'support';
+  if (t.includes('spy') || t === 'attack_spy') return 'spy';
+  if (t.includes('revolt') || t.includes('conquer') || t.includes('takeover') || s.includes('takeover') || t === 'conquest') return 'takeover';
+  if (t.includes('attack')) return 'attack';
+  return 'other';
+}
+
+export function landingKindFromOp(kind: 'attack' | 'support', role?: TargetRole): LandingKind {
+  if (kind === 'support' || role === 'support') return 'support';
+  if (role === 'take') return 'takeover';
+  return 'attack';
+}
+
+/** Landings that count on the board (failed sends never arrive). */
+export function isBoardLanding(l: Landing): boolean {
+  if (l.status === 'failed') return false;
+  return l.kind === 'attack' || l.kind === 'support' || l.kind === 'takeover';
+}
+
+export function isClearLanding(l: Landing): boolean {
+  if (!isBoardLanding(l) || l.kind === 'support' || l.kind === 'takeover') return false;
+  if (l.role === 'fake' || l.role === 'take' || l.role === 'support') return false;
+  return l.role === 'clear' || l.kind === 'attack';
+}
+
+export function isTakeLanding(l: Landing): boolean {
+  return isBoardLanding(l) && (l.kind === 'takeover' || l.role === 'take');
+}
+
+/**
+ * Conflicts on one or many towns:
+ * - a takeover landing before a clear on the same town
+ * - two landings closer together than `gapSec` (strictly less)
+ * - a support landing after an attack or takeover on the same town
+ */
+export function detectConflicts(landings: Landing[], gapSec: number): Conflict[] {
+  const gap = Number.isFinite(gapSec) ? Math.max(0, gapSec) : TEAM_LIMITS.gapSecDefault;
+  const byTown = new Map<number, Landing[]>();
+  for (const l of landings) {
+    if (!isBoardLanding(l) || !l.townId) continue;
+    const arr = byTown.get(l.townId) ?? [];
+    arr.push(l);
+    byTown.set(l.townId, arr);
+  }
+  const out: Conflict[] = [];
+  const seen = new Set<string>();
+  const push = (c: Conflict) => {
+    const key = `${c.kind}:${c.townId}:${[c.a, c.b].sort().join(':')}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(c);
+  };
+  for (const [townId, all] of byTown) {
+    const list = [...all].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
+    const clears = list.filter(isClearLanding);
+    const takes = list.filter(isTakeLanding);
+    if (clears.length && takes.length) {
+      const firstClear = clears[0]!;
+      for (const take of takes) {
+        if (take.at < firstClear.at) push({ kind: 'take_before_clear', townId, a: take.id, b: firstClear.id, at: take.at });
+      }
+    }
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const a = list[i]!, b = list[j]!;
+        const d = b.at - a.at;
+        if (d < gap) push({ kind: 'too_close', townId, a: a.id, b: b.id, at: a.at, gap: d });
+        else break;
+      }
+    }
+    const attacks = list.filter((l) => l.kind === 'attack' || l.kind === 'takeover');
+    const supports = list.filter((l) => l.kind === 'support');
+    for (const s of supports) {
+      for (const a of attacks) {
+        if (s.at > a.at) push({ kind: 'support_after_attack', townId, a: s.id, b: a.id, at: s.at });
+      }
+    }
+  }
+  return out.sort((a, b) => a.at - b.at || a.kind.localeCompare(b.kind));
+}
+
+export function sortLandings(landings: Landing[]): Landing[] {
+  return [...landings].filter(isBoardLanding).sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
+}
+
+export interface SummaryInput {
+  reason: 'closed' | 'expired';
+  closedAt: number;
+  createdAt: number;
+  targets: { townId: number; name: string; role: TargetRole }[];
+  members: { userId: string; name: string }[];
+  ops: { userId: string; status: string }[];
+  conflicts: Conflict[];
+  conquests: {
+    townId: number;
+    time: number;
+    newPlayerId: number | null;
+    oldPlayerId: number | null;
+    newAllianceId: number | null;
+    oldAllianceId: number | null;
+  }[];
+  memberPlayerIds: Iterable<number>;
+  memberAllianceIds?: Iterable<number>;
+}
+
+export function buildSummary(input: SummaryInput): TeamSummary {
+  const players = new Set(input.memberPlayerIds);
+  const alliances = new Set(input.memberAllianceIds ?? []);
+  const ours = (playerId: number | null, allianceId: number | null) =>
+    !!(playerId && players.has(playerId)) || !!(allianceId && alliances.has(allianceId));
+  const targets: TeamSummaryTarget[] = input.targets.map((t) => {
+    const cs = input.conquests
+      .filter((c) => c.townId === t.townId && c.time >= input.createdAt && c.time <= input.closedAt)
+      .sort((a, b) => a.time - b.time);
+    const last = cs[cs.length - 1];
+    let outcome: TeamSummaryTarget['outcome'] = 'unknown';
+    if (last) {
+      if (ours(last.newPlayerId, last.newAllianceId)) outcome = 'taken';
+      else if (ours(last.oldPlayerId, last.oldAllianceId)) outcome = 'lost';
+    }
+    return { townId: t.townId, name: t.name, role: t.role, outcome };
+  });
+  const members: TeamSummaryMember[] = input.members.map((m) => ({
+    userId: m.userId,
+    name: m.name,
+    sent: input.ops.filter((o) => o.userId === m.userId && o.status === 'sent').length,
+    failed: input.ops.filter((o) => o.userId === m.userId && o.status === 'failed').length,
+  }));
+  return { closedAt: input.closedAt, reason: input.reason, targets, members, conflicts: input.conflicts };
+}
+
+export function parseSummary(raw: string | null | undefined): TeamSummary | null {
+  if (!raw) return null;
+  try {
+    const o = JSON.parse(raw) as TeamSummary;
+    if (!o || typeof o !== 'object' || (o.reason !== 'closed' && o.reason !== 'expired')) return null;
+    if (!Array.isArray(o.targets) || !Array.isArray(o.members) || !Array.isArray(o.conflicts)) return null;
+    return o;
+  } catch {
+    return null;
+  }
+}

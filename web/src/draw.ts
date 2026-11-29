@@ -61,6 +61,10 @@ export class DrawLayer {
   private raf = 0;
   private lastPoll = 0;
   private polling = false;
+  private teamId: number | null = null;
+  private teamRev: number | undefined;
+  private guildMarks: Mark[] = [];
+  private teamMarks: Mark[] = [];
   private textBox: HTMLInputElement | null = null;
   private armed: { btn: HTMLElement; until: number } | null = null;
   readonly perf: number[] = [];
@@ -93,21 +97,39 @@ export class DrawLayer {
   }
 
   // ------------------------------------------------------------ sync
+  setTeamLayer(id: number | null) { this.teamId = id; this.teamRev = undefined; void this.poll(true); }
   /** Called by the app's single 1 s timer: a revision check every 3 s (204 when nothing changed). */
   maybePoll(now = Date.now()) { if (!document.hidden && now - this.lastPoll >= POLL_MS) void this.poll(); }
   async poll(force = false) {
     if (this.polling) return;
     this.polling = true; this.lastPoll = Date.now();
     try {
-      const res = await this.o.get(`/api/marks${!force && this.rev !== undefined ? `?rev=${this.rev}` : ''}`);
-      if (res.status === 204 || !res.ok) return;
-      const v = (await res.json()) as MarksView;
-      this.rev = v.rev;
+      const q = (team: number | null, rev?: number) => {
+        const p = new URLSearchParams();
+        if (team) p.set('team', String(team));
+        if (!force && rev !== undefined) p.set('rev', String(rev));
+        const s = p.toString();
+        return s ? `?${s}` : '';
+      };
+      const res = await this.o.get(`/api/marks${q(null, this.rev)}`);
+      if (res.ok && res.status !== 204) {
+        const v = (await res.json()) as MarksView;
+        this.rev = v.rev;
+        this.guildMarks = v.marks;
+        this.canClearAll = v.canClearAll;
+        this.bar.querySelector<HTMLElement>('[data-act=all]')!.hidden = !v.canClearAll;
+        this.applyPolicy(v);
+      } else if (res.status !== 204 && !res.ok) return;
+      if (this.teamId) {
+        const tr = await this.o.get(`/api/marks${q(this.teamId, this.teamRev)}`);
+        if (tr.ok && tr.status !== 204) {
+          const v = (await tr.json()) as MarksView;
+          this.teamRev = v.rev;
+          this.teamMarks = v.marks;
+        } else if (tr.status !== 204 && !tr.ok) this.teamMarks = [];
+      } else { this.teamMarks = []; this.teamRev = undefined; }
       const temp = this.marks.filter((m) => m.id < 0); // optimistic shapes still in flight
-      this.marks = [...v.marks, ...temp];
-      this.canClearAll = v.canClearAll;
-      this.bar.querySelector<HTMLElement>('[data-act=all]')!.hidden = !v.canClearAll;
-      this.applyPolicy(v);
+      this.marks = [...this.guildMarks, ...this.teamMarks, ...temp];
       this.undoIds = this.undoIds.filter((id) => this.marks.some((m) => m.id === id));
       this.updateCount();
       this.schedule();
@@ -127,7 +149,7 @@ export class DrawLayer {
   private flash(msg: string) { this.msgEl.textContent = msg; this.msgEl.hidden = false; clearTimeout((this.msgEl as unknown as { t?: number }).t); (this.msgEl as unknown as { t?: number }).t = window.setTimeout(() => { this.msgEl.hidden = true; }, 4000); }
 
   private async create(kind: MarkKind, pts: number[], text = '') {
-    const body = { kind, color: this.color, width: this.width, pts: pts.map((v) => Math.round(v * 100) / 100), text, ttl: this.ttl };
+    const body = { kind, color: this.color, width: this.width, pts: pts.map((v) => Math.round(v * 100) / 100), text, ttl: this.ttl, ...(this.teamId ? { teamId: this.teamId } : {}) };
     const temp: Mark = { id: -(++this.seq), kind, color: this.color, width: this.width, pts: body.pts, text, author: this.o.L('drawYou'), mine: true, createdAt: Date.now(), expiresAt: Date.now() + 3600_000 };
     this.marks.push(temp); this.schedule();
     const r = await this.o.post('/api/marks', body).catch(() => ({ ok: false, status: 0, body: {} as Record<string, unknown> }));
@@ -138,13 +160,13 @@ export class DrawLayer {
     this.lastPoll = Date.now() - POLL_MS + 800; // pick up the new revision (and others' edits) shortly
   }
   private async remove(id: number) {
-    const r = await this.o.post('/api/marks/delete', { id });
+    const r = await this.o.post('/api/marks/delete', { id, ...(this.teamId ? { teamId: this.teamId } : {}) });
     if (!r.ok) return this.flash(String(r.body.error ?? r.status));
     this.marks = this.marks.filter((m) => m.id !== id); this.undoIds = this.undoIds.filter((x) => x !== id);
     this.updateCount(); this.schedule(); this.lastPoll = 0;
   }
   private async clear(all: boolean) {
-    const r = await this.o.post('/api/marks/clear', { all });
+    const r = await this.o.post('/api/marks/clear', { all, ...(this.teamId ? { teamId: this.teamId } : {}) });
     if (!r.ok) return this.flash(String(r.body.error ?? r.status));
     this.marks = all ? [] : this.marks.filter((m) => !m.mine); this.undoIds = [];
     this.updateCount(); this.schedule(); this.lastPoll = 0;

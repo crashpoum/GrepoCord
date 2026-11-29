@@ -5,7 +5,7 @@
 import type { IncomingType } from '../web/syncFeeds.js';
 
 /** Every tab and map tool the admin can show or hide per member kind and Discord role. */
-export const FEATURES = ['live', 'map', 'mini', 'troops', 'alerts', 'ops', 'help', 'draw', 'pins', 'ruler', 'range', 'heatmap', 'movements', 'refresh'] as const;
+export const FEATURES = ['live', 'map', 'mini', 'troops', 'alerts', 'ops', 'teams', 'help', 'draw', 'pins', 'ruler', 'range', 'heatmap', 'movements', 'refresh'] as const;
 export type FeatureId = typeof FEATURES[number];
 export const isFeature = (s: string): s is FeatureId => (FEATURES as readonly string[]).includes(s);
 /** @deprecated Use FeatureId; kept so older grant/tab typings still compile. */
@@ -25,6 +25,10 @@ export interface AdminSettings {
   trackers: { board: Tracker; conquests: Tracker; ghosts: Tracker & { radius: number } };
   linking: { adminChannelId: string | null; unconfirmed: 'full' | 'basic'; allowAnyAlliance: boolean };
   planner: { windowMin: number; timezone: string };
+  /** Days to keep a closed or expired team before it is deleted. */
+  teamsArchiveDays: number;
+  /** Minimum seconds between two landings on the same target before they are flagged as too close. */
+  teamsConflictGap: number;
   /** What a listed captain may do. Owner and bot admins ignore this (they can do everything except owner-only actions). */
   captainPerms: CaptainPerms;
 }
@@ -42,7 +46,7 @@ export const DEFAULT_SETTINGS: AdminSettings = {
   visibility: {
     live: visOpen(), map: visOpen(), mini: visOpen(), refresh: visOpen(),
     ruler: visOpen(), range: visOpen(), heatmap: visOpen(), movements: visOpen(), draw: visOpen(), pins: visOpen(),
-    troops: visOpen(), alerts: visOpen(), ops: visAdmins(), help: visOpen(),
+    troops: visOpen(), alerts: visOpen(), ops: visAdmins(), teams: visLinked(), help: visOpen(),
   },
   colors: { own: null, ally: null, enemy: null },
   ownAlliances: [],
@@ -52,6 +56,8 @@ export const DEFAULT_SETTINGS: AdminSettings = {
   trackers: { board: { on: false, channelId: null }, conquests: { on: false, channelId: null }, ghosts: { on: false, channelId: null, radius: 15 } },
   linking: { adminChannelId: null, unconfirmed: 'full', allowAnyAlliance: false },
   planner: { windowMin: 5, timezone: 'Europe/Athens' },
+  teamsArchiveDays: 30,
+  teamsConflictGap: 10,
   captainPerms: { ...DEFAULT_CAPTAIN_PERMS },
 };
 
@@ -143,6 +149,8 @@ export function sanitizeSettings(raw: unknown, base: AdminSettings = DEFAULT_SET
     if ('windowMin' in r.planner) o.planner.windowMin = int(r.planner.windowMin, 0, 120, 5);
     if ('timezone' in r.planner) o.planner.timezone = validTimezone(r.planner.timezone) ?? o.planner.timezone;
   }
+  if ('teamsArchiveDays' in r) o.teamsArchiveDays = int(r.teamsArchiveDays, 1, 365, o.teamsArchiveDays);
+  if ('teamsConflictGap' in r) o.teamsConflictGap = int(r.teamsConflictGap, 0, 600, o.teamsConflictGap);
   if (isObj(r.captainPerms)) {
     const p = r.captainPerms;
     for (const k of CAPTAIN_PERMS) if (k in p) o.captainPerms[k] = p[k] === true;
@@ -198,6 +206,7 @@ export const CAPTAIN_ACTIONS: Record<string, CaptainPerm> = {
   'announce.post': 'announce', 'announce.cancel': 'announce',
   'marks.clear': 'moderateDraw',
   'settings.save': 'alertSettings',
+  'teams.create': 'createTeams', 'teams.update': 'createTeams', 'teams.close': 'createTeams', 'teams.extend': 'createTeams',
   'grants.add': 'opsGrants', 'grants.remove': 'opsGrants',
 };
 export function mayRun(action: string, v: Pick<Viewer, 'owner' | 'admin'> & { captain?: boolean }, s?: AdminSettings, body?: Record<string, unknown>): boolean {

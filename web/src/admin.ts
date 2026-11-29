@@ -134,7 +134,7 @@ export class AdminScreen {
         return;
       }
       case 'guestDel': return void this.act('guest.revoke', { id: d.id });
-      case 'savePlanner': return void this.saveSettings({ planner: { windowMin: Number(this.val('pl-win')) || 5, timezone: this.val('pl-tz') || 'Europe/Athens' } });
+      case 'savePlanner': return void this.saveSettings({ planner: { windowMin: Number(this.val('pl-win')) || 5, timezone: this.val('pl-tz') || 'Europe/Athens' }, teamsArchiveDays: Number(this.val('tm-arch')) || 30, teamsConflictGap: Number(this.val('tm-gap')) });
       case 'backup': return void this.download();
       case 'saveCaptainPerms': {
         const captainPerms = Object.fromEntries(CAPTAIN_PERMS.map((k) => [k, this.checked(`#cp-${k}`).length > 0])) as AdminSettings['captainPerms'];
@@ -206,7 +206,7 @@ export class AdminScreen {
     const ago = (ms: number | null) => (ms ? esc(L('updatedAgo', { t: ageText(now - ms, L) })) : esc(L('agoNever')));
     const chSel = (id: string, cur: string | null) => `<select id="${id}"><option value="">${esc(L('admChannelNone'))}</option>${s.channels.map((c) => `<option value="${c.id}"${c.id === cur ? ' selected' : ''}>#${esc(c.name)}</option>`).join('')}</select>${s.channels.length ? '' : `<span class="muted small">${esc(L('admNoChannels'))}</span>`}`;
     const featLabel = (f: FeatureId) => L((
-      { live: 'admFeatLive', map: 'admFeatMap', mini: 'admFeatMini', troops: 'admVisTroops', alerts: 'admVisAlerts', ops: 'admVisOps', help: 'admFeatHelp',
+      { live: 'admFeatLive', map: 'admFeatMap', mini: 'admFeatMini', troops: 'admVisTroops', alerts: 'admVisAlerts', ops: 'admVisOps', teams: 'admVisTeams', help: 'admFeatHelp',
         draw: 'admFeatDraw', pins: 'admFeatPins', ruler: 'admFeatRuler', range: 'admFeatRange', heatmap: 'admFeatHeatmap', movements: 'admFeatMovements', refresh: 'admFeatRefresh' } as const
     )[f]);
     const save = (a: string) => `<div class="adm-act"><button class="btn small" data-a="${a}">${esc(L('admSave'))}</button></div>`;
@@ -242,7 +242,7 @@ export class AdminScreen {
         const group = (title: 'admVisGroupTabs' | 'admVisGroupTools', feats: FeatureId[]) =>
           `<tr class="adm-mg"><th colspan="${4 + s.roles.length + 1}">${esc(L(title))}</th></tr>${feats.map(row).join('')}`;
         const head = `<thead><tr><th>${esc(L('admVisFeature'))}</th><th>${esc(L('admColUnlinked'))}</th><th>${esc(L('admColUnconfirmed'))}</th><th>${esc(L('admColMembers'))}</th><th>${esc(L('admColCaptains'))}</th>${s.roles.map((r) => `<th><span style="color:${esc(r.color)}">@${esc(r.name)}</span></th>`).join('')}</tr></thead>`;
-        const vis = `<div class="adm-matrix-wrap"><table class="adm-matrix">${head}<tbody>${group('admVisGroupTabs', ['live', 'map', 'mini', 'troops', 'alerts', 'ops', 'help'])}${group('admVisGroupTools', ['draw', 'pins', 'ruler', 'range', 'heatmap', 'movements', 'refresh'])}</tbody></table></div>
+        const vis = `<div class="adm-matrix-wrap"><table class="adm-matrix">${head}<tbody>${group('admVisGroupTabs', ['live', 'map', 'mini', 'troops', 'alerts', 'ops', 'teams', 'help'])}${group('admVisGroupTools', ['draw', 'pins', 'ruler', 'range', 'heatmap', 'movements', 'refresh'])}</tbody></table></div>
           <p class="muted small">${esc(L('admVisHint'))}</p>`;
         const grants = s.grants.length ? `<table class="adm-t"><tbody>${s.grants.map((g) => `<tr class="${g.active ? '' : 'off'}"><td>${g.kind === 'role' ? '@' : '👤'} ${g.name ? esc(g.name) : `<span class="mono">${esc(g.targetId)}</span>`}</td><td>${esc(featLabel(g.scope))}</td>
           <td>${g.expiresAt === null ? esc(L('admGrantForever')) : g.active ? esc(L('admGrantUntil', { t: fmtAt(g.expiresAt / 1000, lang, undefined, now / 1000) })) : esc(L('admGrantExpired'))}</td><td><button class="btn small ghost" data-a="grantDel" data-id="${g.id}">${esc(L('admRevoke'))}</button></td></tr>`).join('')}</tbody></table>` : `<p class="muted small">${esc(L('admNone'))}</p>`;
@@ -325,6 +325,9 @@ export class AdminScreen {
           <td>${g.revoked || g.expiresAt < now ? '' : `<button class="btn small ghost" data-a="guestDel" data-id="${esc(g.id)}">${esc(L('admRevoke'))}</button>`}</td></tr>`).join('')}</tbody></table>` : ''}`;
       case 'Planner': return `<div class="adm-form"><label>${esc(L('admPlanWindow'))}<input id="pl-win" type="number" min="0" max="120" value="${st.planner.windowMin}"></label>
           <label>${esc(L('admPlanTz'))}<input id="pl-tz" value="${esc(st.planner.timezone)}" list="adm-tz"></label></div>
+          <h4>${esc(L('admTeamsSettings'))}</h4>
+          <div class="adm-form"><label>${esc(L('admTeamsArchive'))}<input id="tm-arch" type="number" min="1" max="365" value="${st.teamsArchiveDays}"></label>
+          <label>${esc(L('admTeamsGap'))}<input id="tm-gap" type="number" min="0" max="600" value="${st.teamsConflictGap}"></label></div>
           <datalist id="adm-tz">${['Europe/Athens', 'Europe/London', 'Europe/Berlin', 'Europe/Paris', 'Europe/Madrid', 'Europe/Istanbul', 'UTC', 'America/New_York', 'America/Sao_Paulo'].map((z) => `<option value="${z}">`).join('')}</datalist>${save('savePlanner')}`;
       case 'Backup': return `<p class="muted small">${esc(L('admBackupHint'))}</p><div class="adm-act"><button class="btn small" data-a="backup">💾 ${esc(L('admBackupDl'))}</button></div>
           <label class="small${s.me.owner ? '' : ' muted'}">${esc(L('admRestore'))} <input type="file" id="rs-file" accept="application/json,.json"${s.me.owner ? '' : ' disabled'}></label>`;

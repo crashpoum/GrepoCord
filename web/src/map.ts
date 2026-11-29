@@ -79,6 +79,8 @@ export class MapView {
   private islPinned = false;
   private islHide: number | null = null;
   clickExtra: ((sx: number, sy: number) => boolean) | null = null;
+  /** When set, a town click is offered to the hook first (e.g. add a team target). */
+  townPick: ((t: { id: number; name: string; ix: number; iy: number }) => boolean) | null = null;
   private afterFns: Array<() => void> = [];
   addAfterPaint(fn: () => void) { this.afterFns.push(fn); }
   private perf: number[] = [];
@@ -801,6 +803,7 @@ export class MapView {
   private focusTown(id: number) {
     const tw = this.townById.get(id);
     if (!tw) return;
+    if (this.townPick?.(tw)) return;
     this.highlight = { kind: 't', id }; this.selected = id; this.sideKey = '';
     this.view.cx = tw.x; this.view.cy = tw.y; this.view.scale = Math.max(this.view.scale, 30); this.draw();
   }
@@ -1121,7 +1124,8 @@ export class MapView {
         if (this.clickExtra?.(e.offsetX, e.offsetY)) { /* overlay handled it */ }
         else {
           const tw = this.hit(e.offsetX, e.offsetY);
-          if (tw && this.rangePick) { this.rangeOrigin = tw.id; this.rangePick = false; this.sideKey = ''; this.root.querySelector('.mapwrap')!.classList.add('side-open'); this.draw(); }
+          if (tw && this.townPick?.(tw)) { /* team target pick */ }
+          else if (tw && this.rangePick) { this.rangeOrigin = tw.id; this.rangePick = false; this.sideKey = ''; this.root.querySelector('.mapwrap')!.classList.add('side-open'); this.draw(); }
           else if (tw && this.rulerMode) {
             if (this.rulerA === null || this.rulerA === tw.id) this.rulerA = tw.id;
             else this.rulerB = tw.id;

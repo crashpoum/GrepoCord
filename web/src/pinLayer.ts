@@ -28,6 +28,8 @@ export class PinLayer {
   private color: string = PIN_COLORS[0];
   private lastPoll = 0;
   private polling = false;
+  private teamId: number | null = null;
+  private extraPins: Pin[] = [];
   private raf = 0;
 
   constructor(private map: MapView, host: HTMLElement, private o: Opts) {
@@ -71,6 +73,7 @@ export class PinLayer {
     void this.poll(true);
   }
 
+  setTeamLayer(id: number | null) { this.teamId = id; void this.poll(); }
   maybePoll(now = Date.now()) { if (!document.hidden && now - this.lastPoll >= POLL_MS) void this.poll(); }
 
   async poll(force = false) {
@@ -83,6 +86,15 @@ export class PinLayer {
       const v = await res.json() as PinsView;
       this.pins = v.pins; this.ops = v.ops ?? []; this.canEdit = !!v.canEdit; this.canModerate = !!v.canModerate;
       this.bar.querySelector<HTMLElement>('[data-act=place]')!.hidden = !this.canEdit;
+      if (this.teamId) {
+        const tr = await this.o.get(`/api/pins?team=${this.teamId}`);
+        if (tr.ok) {
+          const tv = await tr.json() as PinsView;
+          const seen = new Set(this.pins.map((x) => x.id));
+          this.extraPins = tv.pins.filter((x) => !seen.has(x.id));
+          this.pins = [...this.pins, ...this.extraPins];
+        }
+      } else this.extraPins = [];
       this.schedule();
     } finally { this.polling = false; }
   }
@@ -209,13 +221,13 @@ export class PinLayer {
 
   private async save(pin: Pin | null, body: Record<string, unknown>) {
     const path = pin ? '/api/pins/update' : '/api/pins';
-    const r = await this.o.post(path, body);
+    const r = await this.o.post(path, this.teamId ? { ...body, teamId: this.teamId } : body);
     if (!r.ok) return;
     this.closePop();
     await this.poll(true);
   }
   private async remove(id: number) {
-    const r = await this.o.post('/api/pins/delete', { id });
+    const r = await this.o.post('/api/pins/delete', this.teamId ? { id, teamId: this.teamId } : { id });
     if (!r.ok) return;
     this.closePop();
     await this.poll(true);

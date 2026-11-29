@@ -14,6 +14,7 @@ import { OpsScreen } from './ops.js';
 import { AdminScreen } from './admin.js';
 import { HelpScreen } from './help.js';
 import { MiniScreen } from './mini.js';
+import { TeamsScreen, type TeamDetail, type TeamsListView } from './teams.js';
 import { SIDE_COLOR } from './geo.js';
 import type { FeedView } from './ui.js';
 import type { IncomingCmd, SyncOp } from '../../src/web/syncFeeds.js';
@@ -21,7 +22,7 @@ import type { TownPanel } from '../../src/web/townPanel.js';
 
 declare global { interface Window { __GC?: { clientId: string; oauth: boolean; lang: WebLang } } }
 interface Me { user: string | null; guildId: string; guild: string | null; world: string | null; lang: WebLang; me: number | null; exp: number; units: Record<string, string>; error: string | null;
-  tabs?: { live?: boolean; map?: boolean; mini?: boolean; troops?: boolean; alerts?: boolean; ops?: boolean; help?: boolean; admin?: boolean; guest?: boolean; owner?: boolean; captain?: boolean; draw?: boolean; pins?: boolean; ruler?: boolean; range?: boolean; heatmap?: boolean; movements?: boolean; refresh?: boolean; link?: string }; colors?: { own: string | null; ally: string | null; enemy: string | null }; planner?: { windowMin: number; timezone: string } }
+  tabs?: { live?: boolean; map?: boolean; mini?: boolean; troops?: boolean; alerts?: boolean; ops?: boolean; teams?: boolean; help?: boolean; admin?: boolean; guest?: boolean; owner?: boolean; captain?: boolean; draw?: boolean; pins?: boolean; ruler?: boolean; range?: boolean; heatmap?: boolean; movements?: boolean; refresh?: boolean; link?: string }; colors?: { own: string | null; ally: string | null; enemy: string | null }; planner?: { windowMin: number; timezone: string } }
 
 const cfg = window.__GC ?? { clientId: '', oauth: false, lang: 'en' as WebLang };
 const app = document.getElementById('app')!;
@@ -32,10 +33,10 @@ export const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
 const SKEY = 'gc_session';
 let session: string | null = null;
 const inActivity = new URLSearchParams(location.search).has('frame_id');
-type Tab = 'live' | 'map' | 'troops' | 'alerts' | 'ops' | 'help' | 'admin' | 'mini';
-const ALL_TABS: Tab[] = ['live', 'map', 'troops', 'alerts', 'ops', 'help', 'admin', 'mini'];
-const TAB_ICON: Record<Tab, string> = { live: '📡', map: '🗺️', troops: '🛡️', alerts: '🚨', ops: '🎯', help: '❓', admin: '⚙️', mini: '📱' };
-const TAB_KEY: Record<Tab, WebKey> = { live: 'tabLive', map: 'tabMap', troops: 'tabTroops', alerts: 'tabAlerts', ops: 'tabOps', help: 'tabHelp', admin: 'tabAdmin', mini: 'tabMini' };
+type Tab = 'live' | 'map' | 'troops' | 'alerts' | 'ops' | 'teams' | 'help' | 'admin' | 'mini';
+const ALL_TABS: Tab[] = ['live', 'map', 'troops', 'alerts', 'ops', 'teams', 'help', 'admin', 'mini'];
+const TAB_ICON: Record<Tab, string> = { live: '📡', map: '🗺️', troops: '🛡️', alerts: '🚨', ops: '🎯', teams: '🚩', help: '❓', admin: '⚙️', mini: '📱' };
+const TAB_KEY: Record<Tab, WebKey> = { live: 'tabLive', map: 'tabMap', troops: 'tabTroops', alerts: 'tabAlerts', ops: 'tabOps', teams: 'tabTeams', help: 'tabHelp', admin: 'tabAdmin', mini: 'tabMini' };
 const pathTab = location.pathname.split('/')[1] as Tab;
 let tab: Tab = ALL_TABS.includes(pathTab) ? pathTab : 'live';
 /** Phones opening the plain dashboard get the mini view first (the full view is one tap away). */
@@ -164,9 +165,10 @@ function switchTab(t: Tab) {
   helpScreen?.destroy(); helpScreen = null;
   adminScreen?.destroy(); adminScreen = null;
   miniScreen?.destroy(); miniScreen = null;
+  teamsScreen?.destroy(); teamsScreen = null;
   renderShell();
   if (t === 'live') void startLive(); else if (t === 'map') void startMap(); else if (t === 'troops') void startTroops();
-  else if (t === 'alerts' || t === 'ops') void startFeed(t); else if (t === 'help') startHelp(); else if (t === 'admin') startAdmin(); else void startMini();
+  else if (t === 'alerts' || t === 'ops') void startFeed(t); else if (t === 'teams') void startTeams(); else if (t === 'help') startHelp(); else if (t === 'admin') startAdmin(); else void startMini();
 }
 
 function fail(e: unknown) {
@@ -223,6 +225,7 @@ async function startMap() {
     pinLayer = f?.pins === false ? null : new PinLayer(mapView, v.querySelector('.mapmain')!, { L, esc, get: (p) => apiRes(p, 'no-store'), post: apiPost });
     (window as unknown as { __gcDraw?: DrawLayer }).__gcDraw = drawLayer;
     (window as unknown as { __gcMap?: MapView }).__gcMap = mapView;
+    void wireTeamMap(mapView, v);
     const needLive = !f?.guest && (f?.movements !== false || f?.heatmap !== false || f?.live !== false || f?.mini !== false);
     if (!lastLive && needLive) void pollLive();
     if (lastLive) mapView.setCommands(lastLive.commands);
@@ -254,6 +257,9 @@ let feedScreen: AlertsScreen | OpsScreen | null = null;
 let helpScreen: HelpScreen | null = null;
 let adminScreen: AdminScreen | null = null;
 let miniScreen: MiniScreen | null = null;
+let teamsScreen: TeamsScreen | null = null;
+let lastTeams: TeamsListView | null = null;
+let lastTeamDetail: TeamDetail | null = null;
 async function pollFeed() {
   if ((tab !== 'alerts' && tab !== 'ops') || !feedScreen) return;
   try {
@@ -282,6 +288,82 @@ async function startFeed(t: 'alerts' | 'ops') {
   }
   await pollFeed();
 }
+
+const TEAM_PICK = 'gc_team_pick';
+async function pollTeams() {
+  if (tab !== 'teams' || !teamsScreen) return;
+  try {
+    const list = await api<TeamsListView>('/api/teams');
+    lastTeams = list;
+    if (tab === 'teams' && teamsScreen) teamsScreen.setList(list);
+    const id = teamsScreen.selectedId();
+    if (id) {
+      const d = await api<TeamDetail>(`/api/teams?id=${id}`);
+      lastTeamDetail = d;
+      if (tab === 'teams' && teamsScreen) teamsScreen.setDetail(d);
+    }
+  } catch (e) { if (e instanceof AuthError || !lastTeams) fail(e); }
+}
+async function startTeams() {
+  const v = document.getElementById('view')!;
+  v.style.overflow = 'auto';
+  teamsScreen = new TeamsScreen(v, {
+    L, esc, lang, units: me.units, post: apiPost, get: (p) => apiRes(p, 'no-store'), world: me.world,
+    onPickTown: (teamId) => { try { sessionStorage.setItem(TEAM_PICK, String(teamId)); } catch { /* */ } switchTab('map'); },
+  });
+  v.addEventListener('tm-select', () => { void pollTeams(); });
+  v.addEventListener('tm-saved', () => { void pollTeams(); });
+  if (lastTeams) {
+    teamsScreen.setList(lastTeams);
+    if (lastTeamDetail) teamsScreen.setDetail(lastTeamDetail);
+  } else teamsScreen.showLoading();
+  await pollTeams();
+}
+async function wireTeamMap(map: MapView, root: HTMLElement) {
+  if (me.tabs?.teams === false) return;
+  let list: TeamsListView | null = lastTeams;
+  try { list = await api<TeamsListView>('/api/teams'); lastTeams = list; } catch { list = lastTeams; }
+  const open = list?.teams.filter((t) => t.status === 'open') ?? [];
+  const pickId = (() => { try { return Number(sessionStorage.getItem(TEAM_PICK) || ''); } catch { return 0; } })();
+  if (!open.length && !pickId) return;
+  const bar = root.querySelector('.topbar');
+  if (bar && open.length) {
+    const wrap = document.createElement('label');
+    wrap.className = 'tm-map-tog';
+    const opts = open.map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join('');
+    wrap.innerHTML = `<input type="checkbox" id="tm-layer"> ${esc(L('teamMapLayer'))} <select id="tm-layer-id">${opts}</select>`;
+    bar.appendChild(wrap);
+    const apply = () => {
+      const on = wrap.querySelector<HTMLInputElement>('#tm-layer')!.checked;
+      const id = Number(wrap.querySelector<HTMLSelectElement>('#tm-layer-id')!.value);
+      const teamId = on && id ? id : null;
+      drawLayer?.setTeamLayer(teamId);
+      pinLayer?.setTeamLayer(teamId);
+    };
+    wrap.querySelector('#tm-layer')!.addEventListener('change', apply);
+    wrap.querySelector('#tm-layer-id')!.addEventListener('change', () => {
+      wrap.querySelector<HTMLInputElement>('#tm-layer')!.checked = true;
+      apply();
+    });
+  }
+  if (pickId) {
+    const banner = document.createElement('div');
+    banner.className = 'tm-pick-banner';
+    banner.textContent = L('teamMapPickHint');
+    root.querySelector('.mapmain')?.appendChild(banner);
+    map.townPick = (tw) => {
+      const role = 'take';
+      void apiPost('/api/teams', { action: 'target.add', id: pickId, townId: tw.id, townName: tw.name, islandX: tw.ix, islandY: tw.iy, role }).then(() => {
+        try { sessionStorage.removeItem(TEAM_PICK); } catch { /* */ }
+        map.townPick = null;
+        banner.remove();
+        switchTab('teams');
+      });
+      return true;
+    };
+  }
+}
+
 function startHelp() {
   const v = document.getElementById('view')!;
   v.style.overflow = 'auto';
@@ -331,13 +413,14 @@ async function boot() {
       liveTimer = window.setTimeout(async () => {
         if (!document.hidden && (tab === 'live' || tab === 'mini' || mapView?.wantsCommands())) await pollLive();
         if (!document.hidden && tab === 'troops') await pollTroops();
+        if (!document.hidden && tab === 'teams') await pollTeams();
         // Synced feeds change at most every 15 s per player: poll them at a calm 10 s.
         if (!document.hidden && (tab === 'alerts' || tab === 'ops') && Date.now() - feedAt > 9500) { feedAt = Date.now(); await pollFeed(); }
         loop();
       }, pollMs);
     };
     loop();
-    document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (tab === 'live' || tab === 'mini') void pollLive(); if (tab === 'troops') void pollTroops(); if (tab === 'alerts' || tab === 'ops') void pollFeed(); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (tab === 'live' || tab === 'mini') void pollLive(); if (tab === 'troops') void pollTroops(); if (tab === 'alerts' || tab === 'ops') void pollFeed(); if (tab === 'teams') void pollTeams(); });
     // ONE 1 s timer for every countdown/clock on screen.
     tickTimer = window.setInterval(() => { if (document.hidden) return; liveScreen?.tick(); troopsScreen?.tick(); feedScreen?.tick(); miniScreen?.tick(); if (tab === 'map') { drawLayer?.maybePoll(); pinLayer?.maybePoll(); } }, 1000);
     window.addEventListener('beforeunload', () => { clearTimeout(liveTimer); clearInterval(tickTimer); });

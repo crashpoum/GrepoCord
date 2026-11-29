@@ -43,6 +43,7 @@ import { linkState } from '../admin/linking.js';
 import type { Viewer } from '../admin/settings.js';
 import { dispatchIncomingAlerts } from '../bot/alerts.js';
 import { townPanel } from './townPanel.js';
+import { TeamsService, type TeamsResult } from './teams.js';
 
 export type Presence = 'yes' | 'no' | 'unknown';
 /**
@@ -59,9 +60,9 @@ export interface BotGuilds {
   manager?(guildId: string, userId: string): Promise<boolean>;
   diag?(): string;
 }
-export interface WebDeps { ctx: Ctx; guilds: BotGuilds; secret: string; staticDir?: string | null; fetchImpl?: typeof fetch; hub?: LiveHub; islands?: IslandCache; gpcdn?: GpCdn; marks?: MarksService; pins?: PinsService; gg?: GgService; admin?: AdminService; now?: () => number }
+export interface WebDeps { ctx: Ctx; guilds: BotGuilds; secret: string; staticDir?: string | null; fetchImpl?: typeof fetch; hub?: LiveHub; islands?: IslandCache; gpcdn?: GpCdn; marks?: MarksService; pins?: PinsService; gg?: GgService; admin?: AdminService; teams?: TeamsService; now?: () => number }
 /** Tabs of the single-page app (also the /go/<tab> personal-link targets). */
-export const APP_TABS = ['live', 'map', 'troops', 'alerts', 'ops', 'help', 'admin', 'mini'] as const;
+export const APP_TABS = ['live', 'map', 'troops', 'alerts', 'ops', 'teams', 'help', 'admin', 'mini'] as const;
 export type AppTab = (typeof APP_TABS)[number];
 const isTab = (t: string): t is AppTab => (APP_TABS as readonly string[]).includes(t);
 
@@ -155,6 +156,12 @@ export function createWebApp(deps: WebDeps) {
   const marks = deps.marks ?? new MarksService(ctx.store, (g, u) => guilds.manager?.(g, u) ?? Promise.resolve(false), now);
   const pins = deps.pins ?? new PinsService(ctx.store, now);
   const gg = deps.gg ?? new GgService(ctx.store, now);
+  const teams = deps.teams ?? new TeamsService(ctx.store, {
+    now,
+    commands: async (g) => (await hub.view(g, 'en', true)).commands,
+    snap: (w) => ctx.worlds?.get(w),
+    settings: (g) => admin.settings(g),
+  });
   hub.guildOpts = (g) => admin.settings(g).live;
   admin.hub = hub; admin.marks = marks; admin.gg = gg;
   // Admin settings: optionally require a linked player before sync data is accepted; new incoming attacks → alerts channel.
@@ -418,7 +425,8 @@ export function createWebApp(deps: WebDeps) {
     if (p.startsWith('/api/')) {
       const isMarksWrite = req.method === 'POST' && /^\/api\/marks(?:\/delete|\/clear)?$/.test(p);
       const isPinsWrite = req.method === 'POST' && /^\/api\/pins(?:\/update|\/delete)?$/.test(p);
-      const isWrite = isMarksWrite || isPinsWrite || (req.method === 'POST' && (p === '/api/live/refresh' || p === '/api/admin/action'));
+      const isTeamsWrite = req.method === 'POST' && p === '/api/teams';
+      const isWrite = isMarksWrite || isPinsWrite || isTeamsWrite || (req.method === 'POST' && (p === '/api/live/refresh' || p === '/api/admin/action'));
       if (req.method !== 'GET' && !isWrite) return json(res, 405, { error: 'method' });
       // Writes need a custom header: a cross-site form/page can't send it without a CORS preflight we never grant (CSRF).
       if (isWrite && req.headers['x-gc'] !== '1') return json(res, 403, { error: 'missing header' });
@@ -488,9 +496,12 @@ export function createWebApp(deps: WebDeps) {
         if (!world) return json(res, 409, { error: t(lang, 'web.marks.noWorld') });
         if (s.k !== 'guest' && !admin.can('map', await viewer(), s.g)) return deny();
         const out = (r: MarksResult) => ('err' in r ? json(res, r.status, { error: t(lang, r.err, r.vars ?? {}) }) : json(res, r.status, r.body));
+        const teamQ = Number(url.searchParams.get('team') ?? '');
+        const teamScope = Number.isInteger(teamQ) && teamQ > 0 ? teamQ : null;
+        if (teamScope && !teams.canAccess(s.g, teamScope, s.u, teams.flagsOf(await viewer(), s.g))) return deny();
         if (req.method === 'GET' && p === '/api/marks') {
           const since = url.searchParams.has('rev') ? Number(url.searchParams.get('rev')) : undefined;
-          const v = await marks.view(s.g, world, s.u, since);
+          const v = await marks.view(s.g, world, s.u, since, teamScope);
           if (!v) { res.writeHead(204, { 'Cache-Control': 'no-store' }); return void res.end(); }
           const vw = await viewer();
           const dh = admin.settings(s.g).drawing.defaultHours;
@@ -499,9 +510,12 @@ export function createWebApp(deps: WebDeps) {
         if (!admin.canDraw(await viewer(), s.g)) return json(res, 403, { error: t(lang, 'web.marks.denied') });
         let body: Record<string, unknown>;
         try { body = (await readBody(req, 32_768)) as Record<string, unknown>; } catch { return json(res, 413, { error: t(lang, 'web.marks.invalid') }); }
-        if (p === '/api/marks') return out(marks.create(s.g, world, s.u, s.n ?? '', body));
+        const bodyTeam = Number(body.teamId ?? teamScope ?? 0);
+        const teamId = Number.isInteger(bodyTeam) && bodyTeam > 0 ? bodyTeam : null;
+        if (teamId && !teams.canAccess(s.g, teamId, s.u, teams.flagsOf(await viewer(), s.g))) return deny();
+        if (p === '/api/marks') return out(marks.create(s.g, world, s.u, s.n ?? '', body, teamId));
         if (p === '/api/marks/delete') return out(await marks.remove(s.g, world, s.u, body.id));
-        if (p === '/api/marks/clear') return out(await marks.clear(s.g, world, s.u, body.all === true));
+        if (p === '/api/marks/clear') return out(await marks.clear(s.g, world, s.u, body.all === true, teamId));
       }
       if (p === '/api/pins' || p.startsWith('/api/pins/')) {
         const world = ctx.store.getGuild(s.g, config.defaultLang).world;
@@ -519,10 +533,17 @@ export function createWebApp(deps: WebDeps) {
             for (const x of pl.items) ops.push({ id: x.id, label: `${x.kind === 'support' ? 'S' : 'A'} ${x.from_town_n} → ${x.target_town_n} · ${pl.playerName}` });
           }
         }
-        if (req.method === 'GET' && p === '/api/pins') return json(res, 200, pins.view(s.g, world, s.u, admin.canDraw(vw, s.g), moderate, ops.slice(0, 80)));
+        const pinTeamQ = Number(url.searchParams.get('team') ?? '');
+        const pinTeam = Number.isInteger(pinTeamQ) && pinTeamQ > 0 ? pinTeamQ : null;
+        if (pinTeam && !teams.canAccess(s.g, pinTeam, s.u, teams.flagsOf(vw, s.g))) return deny();
+        if (req.method === 'GET' && p === '/api/pins') return json(res, 200, pins.view(s.g, world, s.u, admin.canDraw(vw, s.g), moderate, ops.slice(0, 80), pinTeam));
         if (!admin.canDraw(vw, s.g) && !moderate) return json(res, 403, { error: t(lang, 'web.pins.denied') });
         let body: Record<string, unknown>;
         try { body = (await readBody(req, 16_384)) as Record<string, unknown>; } catch { return json(res, 413, { error: t(lang, 'web.pins.invalid') }); }
+        const bodyTeam = Number(body.teamId ?? pinTeam ?? 0);
+        const teamId = Number.isInteger(bodyTeam) && bodyTeam > 0 ? bodyTeam : null;
+        if (teamId && !teams.canAccess(s.g, teamId, s.u, teams.flagsOf(vw, s.g))) return deny();
+        if (teamId) body = { ...body, teamId };
         if (p === '/api/pins') {
           if (!admin.canDraw(vw, s.g)) return json(res, 403, { error: t(lang, 'web.pins.denied') });
           return out(pins.create(s.g, world, s.u, s.n ?? '', body));
@@ -530,6 +551,42 @@ export function createWebApp(deps: WebDeps) {
         if (p === '/api/pins/update') return out(pins.update(s.g, world, s.u, body, moderate));
         if (p === '/api/pins/delete') return out(pins.remove(s.g, world, s.u, body.id, moderate));
         return json(res, 405, { error: 'method' });
+      }
+      if (p === '/api/teams') {
+        const vw = await viewer();
+        if (!admin.can('teams', vw, s.g)) return deny();
+        const world = ctx.store.getGuild(s.g, config.defaultLang).world;
+        const flags = teams.flagsOf(vw, s.g);
+        if (req.method === 'GET') {
+          if (url.searchParams.get('towns') === '1') {
+            if (!world) return json(res, 409, { error: 'world' });
+            const q = url.searchParams.get('q') ?? '';
+            return json(res, 200, { towns: await teams.searchTowns(world, q) }, req);
+          }
+          const id = Number(url.searchParams.get('id') ?? '');
+          if (Number.isInteger(id) && id > 0) {
+            const d = await teams.detail(s.g, id, s.u, flags);
+            if (!d) return json(res, 404, { error: 'missing' });
+            return json(res, 200, d, req);
+          }
+          if (!world) return json(res, 200, { teams: [], canCreate: false, people: [], settings: { archiveDays: teams.archiveDays(s.g), conflictGap: teams.conflictGap(s.g), timezone: admin.settings(s.g).planner.timezone }, serverNow: teams.nowSec() }, req);
+          return json(res, 200, teams.list(s.g, world, s.u, flags), req);
+        }
+        if (!world) return json(res, 409, { error: 'world' });
+        let body: Record<string, unknown>;
+        try { body = (await readBody(req, 32_768)) as Record<string, unknown>; } catch { return json(res, 413, { error: 'tooLarge' }); }
+        const action = String(body.action ?? '');
+        const out = (r: TeamsResult) => json(res, r.status, 'body' in r && r.body ? r.body : { error: 'error' in r ? r.error : 'error' });
+        if (action === 'create') return out(teams.create(s.g, world, s.u, s.n ?? '', flags, body));
+        if (action === 'update') return out(teams.updateMeta(s.g, s.u, s.n ?? '', flags, body));
+        if (action === 'extend') return out(teams.extend(s.g, s.u, s.n ?? '', flags, body));
+        if (action === 'close') return out(teams.close(s.g, s.u, s.n ?? '', flags, body));
+        if (action === 'member.add') return out(teams.addMember(s.g, s.u, s.n ?? '', flags, body));
+        if (action === 'member.remove') return out(teams.removeMember(s.g, s.u, s.n ?? '', flags, body));
+        if (action === 'target.add') return out(teams.addTarget(s.g, s.u, flags, body));
+        if (action === 'target.update') return out(teams.updateTarget(s.g, s.u, flags, body));
+        if (action === 'target.remove') return out(teams.removeTarget(s.g, s.u, flags, body));
+        return json(res, 400, { error: 'action' });
       }
       const sv = /^\/api\/(?:gg|sync)\/(troops|incoming|ops)$/.exec(p);
 
@@ -558,13 +615,14 @@ export function createWebApp(deps: WebDeps) {
       else res.end();
     });
   };
-  return { handler, hub, marks, admin, gg };
+  return { handler, hub, marks, admin, gg, teams };
 }
 
 export function startWebServer(ctx: Ctx, guilds: BotGuilds) {
   const secret = webSecret(ctx.store);
   const app = createWebApp({ ctx, guilds, secret });
   app.marks.start(); // hourly-ish purge of expired map drawings
+  app.teams.start();
   const stopWatch = config.activityClientId ? watchActivityApp() : () => undefined;
   const server = http.createServer(app.handler);
   server.requestTimeout = 30_000;
