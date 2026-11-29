@@ -223,16 +223,39 @@ export function totalUnits(players: GgPlayerSnap[], field: UnitField = 'total'):
   return m;
 }
 
-/** Compact town-card height, and expanded height used by the 2-column town grid. */
-export function townH(t: GgTown, open: boolean): number {
-  const TH = 56, HEAD = 52, ROW = 58, RES_H = 100, SPELL_BASE = 36, SPELL_LINE = 26;
+/** Width of one stacked unit cell (.trp-u) and its height (icon + abbrev + count). */
+export const UNIT_CELL_W = 32, UNIT_CELL_H = 46, UNIT_ROW_PAD = 16;
+/**
+ * Height of a unit cell in a town table, including wrap. `innerWidth` is the units column (or the
+ * full tile on a narrow screen, where the label stacks above the units).
+ */
+export function unitsBlockH(count: number, innerWidth: number): number {
+  const n = Math.max(0, count);
+  if (!n) return UNIT_ROW_PAD + 18;
+  const per = Math.max(1, Math.floor(Math.max(innerWidth, UNIT_CELL_W) / UNIT_CELL_W));
+  return UNIT_ROW_PAD + Math.ceil(n / per) * UNIT_CELL_H;
+}
+
+/** Compact town-card height, and expanded height used by the town grid. `tileWidth` is the card width in px. */
+export function townH(t: GgTown, open: boolean, tileWidth = 360): number {
+  const TH = 56, HEAD = 52;
   if (!open) return TH;
-  let h = HEAD + 4 + ROW;
-  if (t.it) h += ROW;
-  h += ROW;
-  if (Object.keys(t.sup).length) h += ROW;
-  if (t.res) h += RES_H;
-  if (t.spells) h += SPELL_BASE + SPELL_LINE * Math.ceil(Math.max(1, t.spells.length) / 2);
+  const narrow = tileWidth < 500;
+  const labelW = narrow ? 0 : 190;
+  const inner = Math.max(80, tileWidth - labelW - 24);
+  const labelExtra = narrow ? 22 : 0;
+  const row = (u?: UnitMap) => labelExtra + unitsBlockH(Object.keys(u ?? {}).length, inner);
+  let h = HEAD + 8;
+  h += row(t.home);
+  if (t.it) h += row(t.it);
+  h += row(t.total);
+  if (Object.keys(t.sup).length) h += row(t.sup);
+  if (t.res) h += narrow ? 170 : 110;
+  if (t.spells) {
+    const n = Math.max(1, t.spells.length);
+    const per = narrow ? 1 : 2;
+    h += 36 + 26 * Math.ceil(n / per);
+  }
   return h;
 }
 export function gridH(heights: number[], cols: number): number {

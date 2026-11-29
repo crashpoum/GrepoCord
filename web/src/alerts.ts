@@ -5,7 +5,7 @@
  */
 import type { IncomingCmd, IncomingType } from '../../src/web/syncFeeds.js';
 import { injectSprite, loadOfficialIcons } from './icons.js';
-import { STALE_MS, ageText, fmtAt, predHtml, tickAges, tickCountdowns, typeChip, fmtCd, type FeedView, type ScreenOpts } from './ui.js';
+import { STALE_MS, ageText, fmtAt, predHtml, tickAges, tickCountdowns, typeChip, fmtCd, bindHoverTips, type FeedView, type ScreenOpts } from './ui.js';
 
 const HOSTILE: IncomingType[] = ['attack', 'conquest', 'revolt', 'spy'];
 
@@ -16,6 +16,7 @@ export class AlertsScreen {
   private q = '';
   private list: HTMLElement;
   private renderKey = '';
+  private unbindTips: (() => void) | null = null;
   constructor(private el: HTMLElement, private o: ScreenOpts) {
     injectSprite();
     const { L, esc } = o;
@@ -28,6 +29,7 @@ export class AlertsScreen {
     el.querySelector<HTMLSelectElement>('#ax-type')!.addEventListener('change', (e) => { this.type = (e.target as HTMLSelectElement).value as typeof this.type; this.render(); });
     el.querySelector<HTMLInputElement>('#ax-q')!.addEventListener('input', (e) => { this.q = (e.target as HTMLInputElement).value.trim().toLowerCase(); this.render(); });
     void loadOfficialIcons().then((ok) => { if (ok) this.render(); });
+    this.unbindTips = bindHoverTips(el);
   }
   setData(d: FeedView<IncomingCmd>) { this.data = d; this.skew = d.serverNow - Date.now(); this.render(); }
   showLoading() { this.list.innerHTML = `<div class="sx-empty muted">${this.o.esc(this.o.L('loading'))}</div>`; this.renderKey = ''; }
@@ -66,5 +68,5 @@ export class AlertsScreen {
     tickCountdowns(this.list, nowS);
   }
   tick() { if (this.data) { tickCountdowns(this.list, this.now()); tickAges(this.list, Date.now() + this.skew, this.o.L, (t) => this.o.L('updatedAgo', { t })); } }
-  destroy() { this.el.innerHTML = ''; }
+  destroy() { this.unbindTips?.(); this.el.innerHTML = ''; }
 }

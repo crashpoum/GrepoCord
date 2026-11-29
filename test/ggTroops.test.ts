@@ -3,7 +3,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Store } from '../src/db.js';
 import { GgService, grepolisOrigin, hashGgKey, newGgKey } from '../src/web/ggTroops.js';
-import { cleanRes, cleanSpells, cleanUnitMap, filterSnaps, gridH, looksLikeGgKey, totalUnits, townH, validatePayload, GG_KEY_PREFIX, GG_LIMITS, type GgPlayerSnap, type GgTown } from '../src/web/ggCore.js';
+import { cleanRes, cleanSpells, cleanUnitMap, filterSnaps, gridH, looksLikeGgKey, totalUnits, townH, unitsBlockH, validatePayload, GG_KEY_PREFIX, GG_LIMITS, type GgPlayerSnap, type GgTown } from '../src/web/ggCore.js';
 import { fmtDur, fmtK, spellLabel } from '../src/web/ggSpells.js';
 import { createWebApp } from '../src/web/server.js';
 import { issueSession } from '../src/web/auth.js';
@@ -94,6 +94,12 @@ describe('troop sync payload validation', () => {
     const rich = { ...compact, it: { sword: 1 }, sup: { hoplite: 1 }, res: { wood: 1, stone: 1, iron: 1, storage: 10 }, spells: [{ id: 'happiness' }, { id: 'pest' }] };
     expect(townH(compact, false)).toBeLessThan(townH(rich, true));
     expect(gridH([50, 80, 50], 2)).toBe(80 + 8 + 50);
+    // Many units wrap; a narrow tile must be taller than the old single-line 58px row budget.
+    const many = { sword: 1, slinger: 1, archer: 1, hoplite: 1, god: 1, bireme: 1, small_transporter: 1, big_transporter: 1, fire_ship: 1, colonizer: 1 };
+    const packed = { id: 1, n: 'A', sea: 1, home: many, total: many, sup: many };
+    expect(unitsBlockH(10, 200)).toBeGreaterThan(unitsBlockH(10, 800));
+    expect(townH(packed, true, 320)).toBeGreaterThan(townH({ ...packed, home: { sword: 1 }, total: { sword: 1 }, sup: {} }, true, 320));
+    expect(townH(packed, true, 320)).toBeGreaterThan(56 + 52 + 58 * 3);
   });
 
   it('filters and totals respect player / town / unit', () => {

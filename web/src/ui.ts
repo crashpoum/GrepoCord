@@ -87,3 +87,50 @@ export function tickCountdowns(root: HTMLElement, nowSec: number) {
     e.classList.toggle('past', left <= 0);
   });
 }
+
+/** Custom hover tip: native title tooltips stick after scroll or after the node is virtualized away. */
+export function bindHoverTips(root: HTMLElement): () => void {
+  const tip = document.createElement('div');
+  tip.className = 'hover-tip';
+  tip.hidden = true;
+  tip.setAttribute('role', 'tooltip');
+  root.appendChild(tip);
+  let on: HTMLElement | null = null;
+  const hide = () => { tip.hidden = true; on = null; };
+  const place = (e: PointerEvent, el: HTMLElement) => {
+    const text = el.getAttribute('data-tip') || el.getAttribute('title');
+    if (!text) return hide();
+    if (el.hasAttribute('title')) { el.setAttribute('data-tip', text); el.removeAttribute('title'); }
+    tip.textContent = text;
+    tip.hidden = false;
+    const r = root.getBoundingClientRect();
+    const tw = tip.offsetWidth, th = tip.offsetHeight;
+    tip.style.left = `${Math.min(Math.max(8, e.clientX - r.left + 12), Math.max(8, r.width - tw - 8))}px`;
+    tip.style.top = `${Math.min(Math.max(8, e.clientY - r.top + 16), Math.max(8, r.height - th - 8))}px`;
+    on = el;
+  };
+  const over = (e: PointerEvent) => {
+    const el = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-tip], [title]');
+    if (!el || !root.contains(el) || el === tip) return;
+    if (el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) return;
+    place(e, el);
+  };
+  const out = (e: PointerEvent) => {
+    if (!on) return;
+    const next = e.relatedTarget as Node | null;
+    if (next && on.contains(next)) return;
+    hide();
+  };
+  root.addEventListener('pointerover', over);
+  root.addEventListener('pointerleave', hide);
+  root.addEventListener('pointerout', out);
+  root.addEventListener('scroll', hide, { capture: true, passive: true });
+  return () => {
+    hide();
+    root.removeEventListener('pointerover', over);
+    root.removeEventListener('pointerleave', hide);
+    root.removeEventListener('pointerout', out);
+    root.removeEventListener('scroll', hide, { capture: true } as EventListenerOptions);
+    tip.remove();
+  };
+}

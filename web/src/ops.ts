@@ -4,7 +4,7 @@
  */
 import { groupOps, opClashes, type OpStatus, type SyncOp } from '../../src/web/syncFeeds.js';
 import { injectSprite, loadOfficialIcons } from './icons.js';
-import { STALE_MS, ageText, fmtAt, fmtCd, tickAges, tickCountdowns, unitsAny, type FeedView, type ScreenOpts } from './ui.js';
+import { STALE_MS, ageText, fmtAt, fmtCd, tickAges, tickCountdowns, unitsAny, bindHoverTips, type FeedView, type ScreenOpts } from './ui.js';
 
 type Op = SyncOp & { player: string; mine: boolean };
 
@@ -14,6 +14,7 @@ export class OpsScreen {
   private player = '';
   private body: HTMLElement;
   private renderKey = '';
+  private unbindTips: (() => void) | null = null;
   constructor(private el: HTMLElement, private o: ScreenOpts) {
     injectSprite();
     el.innerHTML = `<div class="sx"><div class="sx-head"><div><h2>🎯 ${o.esc(o.L('opsTitle'))}</h2><p class="muted small">${o.esc(o.L('opsHint'))}</p><p class="muted small" id="op-tz"></p></div>
@@ -22,6 +23,7 @@ export class OpsScreen {
     this.body.innerHTML = `<div class="sx-empty muted">${o.esc(o.L('loading'))}</div>`;
     el.querySelector<HTMLSelectElement>('#op-player')!.addEventListener('change', (e) => { this.player = (e.target as HTMLSelectElement).value; this.render(); });
     void loadOfficialIcons().then((ok) => { if (ok) this.render(); });
+    this.unbindTips = bindHoverTips(el);
   }
   setData(d: FeedView<SyncOp>) { this.data = d; this.skew = d.serverNow - Date.now(); this.render(); }
   showLoading() { this.body.innerHTML = `<div class="sx-empty muted">${this.o.esc(this.o.L('loading'))}</div>`; this.renderKey = ''; }
@@ -66,5 +68,5 @@ export class OpsScreen {
     tickCountdowns(this.body, nowS);
   }
   tick() { if (this.data) { tickCountdowns(this.body, this.now()); tickAges(this.body, Date.now() + this.skew, this.o.L); } }
-  destroy() { this.el.innerHTML = ''; }
+  destroy() { this.unbindTips?.(); this.el.innerHTML = ''; }
 }

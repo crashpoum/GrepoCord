@@ -5,6 +5,7 @@
  */
 import type { WebKey, WebLang } from '../../src/web/strings.js';
 import { filterSnaps, totalUnits, gridH, townH, GG_LIMITS, type GgFilters, type GgPlayerSnap, type GgRes, type GgSpell, type GgTown, type UnitMap } from '../../src/web/ggCore.js';
+import { bindHoverTips } from './ui.js';
 import { HOSTILE_SPELLS, fmtDur, fmtK, spellLabel } from '../../src/web/ggSpells.js';
 import { injectSprite, loadOfficialIcons, unitIcon, UNIT_ORDER } from './icons.js';
 
@@ -105,6 +106,8 @@ export class TroopsScreen {
   private lastRange = '';
   private stripKey = '';
   private cols = 2;
+  private visFrom = 0;
+  private unbindTips: (() => void) | null = null;
   private el: Record<string, HTMLElement> = {};
   recvAt = Date.now();
   serverNow = Date.now();
@@ -130,6 +133,7 @@ export class TroopsScreen {
     this.openP = new Set(saved.players);
     this.openT = new Set(saved.towns);
     this.bind();
+    this.unbindTips = bindHoverTips(this.root);
     void loadOfficialIcons().then((c) => { if (c) { this.lastRange = ''; this.stripKey = ''; this.renderTotals(); this.renderRows(); } });
   }
 
@@ -152,15 +156,20 @@ export class TroopsScreen {
       localStorage.setItem(troopsOpenKey(this.o.scope ?? 'default'), JSON.stringify({ players: [...this.openP], towns: [...this.openT] }));
     } catch { /* quota / private mode */ }
   }
-  destroy() { cancelAnimationFrame(this.raf); }
+  destroy() { cancelAnimationFrame(this.raf); this.unbindTips?.(); this.unbindTips = null; }
   markReceived() { this.recvAt = Date.now(); }
 
   private colCount() { return (this.el.list.clientWidth || 800) < 700 ? 1 : 2; }
+  private tileWidth() {
+    const inner = Math.max(200, (this.el.list.clientWidth || 800) - 20);
+    return this.colCount() === 1 ? inner : (inner - 8) / 2;
+  }
 
   private recompute() {
     const d = this.data;
     if (!d) return;
     this.cols = this.colCount();
+    const tileW = this.tileWidth();
     const ranked = [...d.players].sort(cmpPlayer);
     this.shown = filterSnaps(ranked, this.f);
     this.rows = [];
@@ -168,7 +177,7 @@ export class TroopsScreen {
       const open = this.openP.has(p.playerId);
       const towns = open ? [...p.towns].sort(cmpTown).map((t) => {
         const on = this.openT.has(`${p.playerId}:${t.id}`);
-        return { t, open: on, h: townH(t, on) };
+        return { t, open: on, h: townH(t, on, tileW) };
       }) : [];
       const h = PH + (open && towns.length ? GAP + gridH(towns.map((x) => x.h), this.cols) : 0);
       this.rows.push({ p, open, towns, h });
@@ -221,19 +230,36 @@ export class TroopsScreen {
 
   private schedule() { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.renderRows(); }); }
 
-  private renderRows() {
-    const list = this.el.list, top = list.scrollTop, vh = list.clientHeight || 600;
+  private visibleRange(top: number, vh: number): [number, number] {
+    const pad = Math.max(OVERSCAN * TH, vh);
     let acc = 0, a = 0, b = this.rows.length;
     for (let i = 0; i < this.rows.length; i++) {
       const h = this.rows[i].h + GAP, y1 = acc, y2 = acc + h;
-      if (y2 >= top - OVERSCAN * TH && a === 0 && i) a = i;
-      if (y1 > top + vh + OVERSCAN * TH) { b = i; break; }
+      if (y2 < top - pad) a = i + 1;
+      if (y1 > top + vh + pad) { b = i; break; }
       acc += h;
     }
-    if (top <= OVERSCAN * TH) a = 0;
-    const range = `${a}-${b}-${this.openP.size}-${this.openT.size}-${this.f.unit ?? ''}-${this.cols}`;
+    return [a, b];
+  }
+  private applyMeasuredHeights(): boolean {
+    const nodes = this.el.rows.children;
+    let changed = false;
+    for (let i = 0; i < nodes.length; i++) {
+      const row = this.rows[this.visFrom + i];
+      if (!row) continue;
+      const h = Math.ceil((nodes[i] as HTMLElement).offsetHeight);
+      if (h > 0 && Math.abs(h - row.h) > 1) { row.h = h; changed = true; }
+    }
+    if (changed) this.el.spacer.style.height = `${this.rows.reduce((s, r) => s + r.h + GAP, 0)}px`;
+    return changed;
+  }
+  private renderRows() {
+    const list = this.el.list, top = list.scrollTop, vh = list.clientHeight || 600;
+    const [a, b] = this.visibleRange(top, vh);
+    const range = `${a}-${b}-${this.openP.size}-${this.openT.size}-${this.f.unit ?? ''}-${this.cols}-${this.tileWidth().toFixed(0)}`;
     if (range === this.lastRange) { this.tickAges(); return; }
     this.lastRange = range;
+    this.visFrom = a;
     const { L, esc, lang } = this.o;
     const loc = lang === 'el' ? 'el-GR' : 'en-GB';
     const when = (sec: number) => new Date(sec * 1000).toLocaleString(loc, { hour: '2-digit', minute: '2-digit', hour12: false, day: 'numeric', month: 'short' });
@@ -260,7 +286,7 @@ export class TroopsScreen {
         return `<div class="trp-tile${x.open ? ' open' : ''}" data-tid="${esc(id)}">
           <div class="trp-th"><span class="trp-car">${x.open ? '▾' : '▸'}</span><b title="${esc(x.t.n)}">${esc(x.t.n)}</b>${wallBadge(x.t, L, esc, when)}<span class="trp-sea">${esc(L('oceanN', { n: x.t.sea }))}</span></div>${body}</div>`;
       }).join('')}</div>` : '';
-      out.push(`<div class="trp-block" style="top:${y}px;height:${r.h}px">
+      out.push(`<div class="trp-block" style="top:${y}px">
         <div class="trp-p${stale ? ' stale' : ''}" data-p="${r.p.playerId}">
           <span class="trp-av">${esc(ini)}<i class="${stale ? '' : 'on'}"></i></span>
           <span class="trp-pn"><b>${esc(r.p.playerName)}${r.p.mine ? ` <em>${esc(L('youBadge'))}</em>` : ''}</b>
@@ -271,6 +297,7 @@ export class TroopsScreen {
     }
     this.el.rows.innerHTML = out.join('');
     this.renderMs = performance.now() - t0;
+    if (this.applyMeasuredHeights()) { this.lastRange = ''; this.schedule(); }
   }
 
   tick() { this.tickAges(); }
