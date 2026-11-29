@@ -12,7 +12,7 @@ import type { CachedFile, FileStore } from './data/official.js';
 import type { Activity } from './diff.js';
 import type { FeedConfig, FeedFilter, FeedType } from './feeds.js';
 import type { Lang } from './i18n.js';
-import type { FeatureId } from './admin/settings.js';
+import { isFeature, type FeatureId } from './admin/settings.js';
 
 export interface GuildConfig { guildId: string; world: string | null; lang: Lang; verifiedRoleId: string | null }
 export interface Link { guildId: string; userId: string; world: string; playerId: number; verifiedAt: number }
@@ -88,6 +88,7 @@ CREATE TABLE IF NOT EXISTS sync_feeds (guild_id TEXT NOT NULL, world TEXT NOT NU
 CREATE INDEX IF NOT EXISTS sync_feeds_user ON sync_feeds (guild_id, user_id);
 CREATE TABLE IF NOT EXISTS alert_sent (guild_id TEXT NOT NULL, cmd_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (guild_id, cmd_id));
 CREATE TABLE IF NOT EXISTS bot_admins (guild_id TEXT NOT NULL, user_id TEXT NOT NULL, name TEXT, added_by TEXT NOT NULL, added_at INTEGER NOT NULL, PRIMARY KEY (guild_id, user_id));
+CREATE TABLE IF NOT EXISTS bot_captains (guild_id TEXT NOT NULL, user_id TEXT NOT NULL, name TEXT, added_by TEXT NOT NULL, added_at INTEGER NOT NULL, PRIMARY KEY (guild_id, user_id));
 CREATE TABLE IF NOT EXISTS admin_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL, user_id TEXT NOT NULL, user_name TEXT, action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS admin_audit_g ON admin_audit (guild_id, id);
 CREATE TABLE IF NOT EXISTS access_grants (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL, kind TEXT NOT NULL, target_id TEXT NOT NULL, scope TEXT NOT NULL,
@@ -102,7 +103,7 @@ CREATE TABLE IF NOT EXISTS seen_members (guild_id TEXT NOT NULL, user_id TEXT NO
 `;
 
 /** Guild-scoped tables in the admin backup. Sync keys and synced data stay out (secrets / short-lived). */
-export const BACKUP_TABLES = ['guild_config', 'guild_settings', 'alliance_roles', 'feeds', 'links', 'war_sides', 'boards', 'threat_subs', 'bot_admins', 'access_grants', 'link_claims', 'announcements', 'guest_links', 'newspapers', 'map_marks'] as const;
+export const BACKUP_TABLES = ['guild_config', 'guild_settings', 'alliance_roles', 'feeds', 'links', 'war_sides', 'boards', 'threat_subs', 'bot_admins', 'bot_captains', 'access_grants', 'link_claims', 'announcements', 'guest_links', 'newspapers', 'map_marks'] as const;
 
 export class Store implements FileStore {
   readonly db: DatabaseSync;
@@ -228,6 +229,15 @@ export class Store implements FileStore {
     this.db.prepare('INSERT INTO bot_admins (guild_id, user_id, name, added_by, added_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(guild_id, user_id) DO UPDATE SET name=excluded.name').run(guildId, userId, name, by, at);
   }
   removeAdmin(guildId: string, userId: string): boolean { return Number(this.db.prepare('DELETE FROM bot_admins WHERE guild_id = ? AND user_id = ?').run(guildId, userId).changes) > 0; }
+  listCaptains(guildId: string): { userId: string; name: string | null; addedBy: string; addedAt: number }[] {
+    return (this.db.prepare('SELECT * FROM bot_captains WHERE guild_id = ? ORDER BY added_at').all(guildId) as Record<string, unknown>[])
+      .map((r) => ({ userId: String(r.user_id), name: r.name == null ? null : String(r.name), addedBy: String(r.added_by), addedAt: Number(r.added_at) }));
+  }
+  isCaptain(guildId: string, userId: string): boolean { return !!this.db.prepare('SELECT 1 FROM bot_captains WHERE guild_id = ? AND user_id = ?').get(guildId, userId); }
+  addCaptain(guildId: string, userId: string, name: string | null, by: string, at: number) {
+    this.db.prepare('INSERT INTO bot_captains (guild_id, user_id, name, added_by, added_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(guild_id, user_id) DO UPDATE SET name=excluded.name').run(guildId, userId, name, by, at);
+  }
+  removeCaptain(guildId: string, userId: string): boolean { return Number(this.db.prepare('DELETE FROM bot_captains WHERE guild_id = ? AND user_id = ?').run(guildId, userId).changes) > 0; }
   audit(guildId: string, userId: string, userName: string | null, action: string, detail: string, at: number) {
     this.db.prepare('INSERT INTO admin_audit (guild_id, user_id, user_name, action, detail, at) VALUES (?, ?, ?, ?, ?, ?)').run(guildId, userId, userName, action, detail.slice(0, 500), at);
     this.db.prepare('DELETE FROM admin_audit WHERE guild_id = ? AND id <= (SELECT MAX(id) - 2000 FROM admin_audit WHERE guild_id = ?)').run(guildId, guildId);
@@ -238,7 +248,7 @@ export class Store implements FileStore {
   }
   listGrants(guildId: string): { id: number; kind: 'user' | 'role'; targetId: string; scope: FeatureId; expiresAt: number | null; createdBy: string; createdAt: number }[] {
     return (this.db.prepare('SELECT * FROM access_grants WHERE guild_id = ? ORDER BY id').all(guildId) as Record<string, unknown>[])
-      .map((r) => ({ id: Number(r.id), kind: r.kind === 'role' ? 'role' : 'user', targetId: String(r.target_id), scope: (['live', 'map', 'mini', 'troops', 'alerts', 'ops', 'draw', 'ruler', 'range', 'heatmap', 'movements', 'refresh'].includes(String(r.scope)) ? r.scope : 'ops') as import('./admin/settings.js').FeatureId, expiresAt: r.expires_at == null ? null : Number(r.expires_at), createdBy: String(r.created_by), createdAt: Number(r.created_at) }));
+      .map((r) => ({ id: Number(r.id), kind: r.kind === 'role' ? 'role' : 'user', targetId: String(r.target_id), scope: (isFeature(String(r.scope)) ? r.scope : 'ops') as FeatureId, expiresAt: r.expires_at == null ? null : Number(r.expires_at), createdBy: String(r.created_by), createdAt: Number(r.created_at) }));
   }
   addGrant(g: { guildId: string; kind: 'user' | 'role'; targetId: string; scope: string; expiresAt: number | null; createdBy: string; createdAt: number }): number {
     this.db.prepare('DELETE FROM access_grants WHERE guild_id = ? AND kind = ? AND target_id = ? AND scope = ?').run(g.guildId, g.kind, g.targetId, g.scope);

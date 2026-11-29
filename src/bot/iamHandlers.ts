@@ -61,7 +61,7 @@ export async function handleIamButton(ctx: Ctx, i: ButtonInteraction) {
   if (!i.guildId) return;
   const lang: Lang = ctx.store.getGuild(i.guildId, config.defaultLang).lang;
   const [, verb, userId] = i.customId.split(':');
-  const allowed = isBotAdmin(i.guildId, i.user.id) || !!i.memberPermissions?.has(PermissionFlagsBits.ManageGuild);
+  const allowed = (runtime.admin?.mayCaptain(i.guildId, i.user.id, 'approveLinks') ?? isBotAdmin(i.guildId, i.user.id)) || !!i.memberPermissions?.has(PermissionFlagsBits.ManageGuild);
   if (!allowed) return void (await i.reply({ embeds: [{ description: t(lang, 'iam.notAdmin'), color: 0xed4245 }], flags: MessageFlags.Ephemeral }));
   const c = ctx.store.getClaim(i.guildId, userId);
   if (!c || c.status !== 'pending') return void (await i.update({ components: [], embeds: [{ ...(i.message.embeds[0]?.toJSON() ?? {}), footer: { text: t(lang, 'iam.handled') } }] }));
@@ -97,7 +97,7 @@ export async function handleActivity(ctx: Ctx, i: ChatInputCommandInteraction, l
 
 export async function handleAdminCmd(ctx: Ctx, i: ChatInputCommandInteraction, lang: Lang) {
   if (!i.guildId) throw new UserError('err.guildOnly');
-  if (!isBotAdmin(i.guildId, i.user.id)) return void (await i.reply({ embeds: [{ description: t(lang, config.ownerUserIds.length ? 'admin.notAdmin' : 'admin.noOwner'), color: 0xed4245 }], flags: MessageFlags.Ephemeral }));
+  if (!isBotAdmin(i.guildId, i.user.id) && !runtime.admin?.isCaptain(i.guildId, i.user.id)) return void (await i.reply({ embeds: [{ description: t(lang, config.ownerUserIds.length ? 'admin.notAdmin' : 'admin.noOwner'), color: 0xed4245 }], flags: MessageFlags.Ephemeral }));
   const link = config.webEnabled ? dashboardLink(webSecret(ctx.store), i.guildId, i.user.id, displayName(i), 'admin', LINK_HOURS) : null;
   if (!link) return void (await i.reply({ embeds: [{ description: t(lang, 'web.notConfigured'), color: 0xfee75c }], flags: MessageFlags.Ephemeral }));
   await i.reply({ embeds: [{ title: t(lang, 'admin.title'), description: t(lang, 'web.body.personal', { hours: LINK_HOURS }), color: 0x5865f2 }],

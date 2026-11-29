@@ -15,7 +15,7 @@ import { STRINGS } from '../src/i18n.js';
 import type { Ctx } from '../src/services.js';
 import { snap } from './helpers.js';
 
-const V = (over: Partial<Viewer> = {}): Viewer => ({ userId: 'u1', roles: [], owner: false, admin: false, link: 'confirmed', guest: false, ...over });
+const V = (over: Partial<Viewer> = {}): Viewer => ({ userId: 'u1', roles: [], owner: false, admin: false, captain: false, link: 'confirmed', guest: false, ...over });
 const NOW = 1_800_000_000_000;
 
 describe('admin settings', () => {
@@ -81,11 +81,11 @@ describe('permissions', () => {
 describe('visibility matrix', () => {
   it('migrates old who/roles settings and preserves defaults', () => {
     const s = sanitizeSettings({ visibility: { troops: { who: 'roles', roles: ['111111'] }, alerts: { who: 'all' }, ops: { who: 'admins' } }, drawing: { who: 'roles', roles: ['222222'] } });
-    expect(s.visibility.live).toEqual({ members: true, unlinked: true, unconfirmed: true, roles: [] });
-    expect(s.visibility.troops).toEqual({ members: false, unlinked: false, unconfirmed: false, roles: ['111111'] });
+    expect(s.visibility.live).toEqual({ members: true, unlinked: true, unconfirmed: true, captains: true, roles: [] });
+    expect(s.visibility.troops).toEqual({ members: false, unlinked: false, unconfirmed: false, captains: false, roles: ['111111'] });
     expect(s.visibility.alerts).toMatchObject({ members: true, unlinked: true, unconfirmed: true });
-    expect(s.visibility.ops).toEqual({ members: false, unlinked: false, unconfirmed: false, roles: [] });
-    expect(s.visibility.draw).toEqual({ members: false, unlinked: false, unconfirmed: false, roles: ['222222'] });
+    expect(s.visibility.ops).toEqual({ members: false, unlinked: false, unconfirmed: false, captains: false, roles: [] });
+    expect(s.visibility.draw).toEqual({ members: false, unlinked: false, unconfirmed: false, captains: false, roles: ['222222'] });
     expect(s.drawing.who).toBe('roles');
     expect(s.drawing.roles).toEqual(['222222']);
     const basic = sanitizeSettings({ linking: { unconfirmed: 'basic' } });
@@ -119,6 +119,54 @@ describe('visibility matrix', () => {
     expect(canSee('ruler', V(), s, [], NOW)).toBe(false);
     expect(canSee('ruler', V(), s, [grant], NOW)).toBe(true);
     expect(canSee('ruler', V(), s, [{ ...grant, expiresAt: NOW - 1 }], NOW)).toBe(false);
+  });
+});
+
+
+describe('captains', () => {
+  it('are a rank below admins: they see ticked features, never owner-only actions', () => {
+    const s = sanitizeSettings({
+      visibility: { ops: { members: false, unlinked: false, unconfirmed: false, captains: true, roles: [] } },
+      captainPerms: { approveLinks: true, announce: true, moderateDraw: false, alertSettings: true, opsGrants: true, createTeams: false },
+    });
+    const cap = V({ captain: true });
+    expect(canSee('ops', cap, s, [], NOW)).toBe(true);
+    expect(canSee('ops', V(), s, [], NOW)).toBe(false);
+    expect(canSee('live', cap, DEFAULT_SETTINGS, [], NOW)).toBe(true);
+    const hidden = sanitizeSettings({ visibility: { live: { members: false, unlinked: false, unconfirmed: false, captains: false, roles: [] } } });
+    expect(canSee('live', cap, hidden, [], NOW)).toBe(false);
+    expect(canSee('live', V({ admin: true }), hidden, [], NOW)).toBe(true);
+    expect(mayRun('admins.add', cap, s)).toBe(false);
+    expect(mayRun('backup.restore', cap, s)).toBe(false);
+    expect(mayRun('claims.approve', cap, s)).toBe(true);
+    expect(mayRun('announce.post', cap, s)).toBe(true);
+    expect(mayRun('marks.clear', cap, s)).toBe(false);
+    expect(mayRun('settings.save', cap, s, { settings: { alerts: { minSize: 10 } } })).toBe(true);
+    expect(mayRun('settings.save', cap, s, { settings: { visibility: {} } })).toBe(false);
+    expect(mayRun('grants.add', cap, s, { scope: 'ops' })).toBe(true);
+    expect(mayRun('grants.add', cap, s, { scope: 'live' })).toBe(false);
+    expect(mayRun('claims.approve', V({ captain: true }), sanitizeSettings({}), {})).toBe(false);
+  });
+  it('old matrix rows without a captains column infer it from members/unlinked', () => {
+    const open = sanitizeSettings({ visibility: { help: { members: true, unlinked: true, unconfirmed: true, roles: [] } } });
+    expect(open.visibility.help.captains).toBe(true);
+    const closed = sanitizeSettings({ visibility: { ops: { members: false, unlinked: false, unconfirmed: false, roles: [] } } });
+    expect(closed.visibility.ops.captains).toBe(false);
+    expect(sanitizeSettings({}).visibility.help).toMatchObject({ members: true, unlinked: true, unconfirmed: true, captains: true });
+  });
+});
+
+describe('help tab', () => {
+  it('is open by default, hideable, and never names a particular client', async () => {
+    const { helpAllText } = await import('../src/web/helpContent.js');
+    const text = helpAllText().toLowerCase();
+    expect(text).not.toMatch(/grepogod|grepo god/);
+    expect(text).toMatch(/compatible client userscript/);
+    expect(canSee('help', V(), DEFAULT_SETTINGS, [], NOW)).toBe(true);
+    expect(canSee('help', V({ link: 'none' }), DEFAULT_SETTINGS, [], NOW)).toBe(true);
+    const hidden = sanitizeSettings({ visibility: { help: { members: false, unlinked: false, unconfirmed: false, captains: false, roles: [] } } });
+    expect(canSee('help', V(), hidden, [], NOW)).toBe(false);
+    expect(canSee('help', V({ admin: true }), hidden, [], NOW)).toBe(true);
   });
 });
 
@@ -244,13 +292,34 @@ describe('admin and guest HTTP routes', () => {
       expect((await fetch(`${base}/api/live/refresh`, { method: 'POST', headers: { ...member, 'X-GC': '1' } })).status).toBe(403);
       expect((await fetch(`${base}/api/live`, { headers: { Authorization: `Bearer ${tok(ADMIN)}` } })).status).toBe(200);
       expect((await fetch(`${base}/api/map`, { headers: { Authorization: `Bearer ${tok(ADMIN)}` } })).status).not.toBe(403);
+
+      // Captains: assigned by hand, audit-logged, limited actions.
+      const CAP = '700000000000000007';
+      expect((await act(ADMIN, { action: 'captains.add', userId: CAP, name: 'Nico' })).status).toBe(200);
+      expect(store.isCaptain('g1', CAP)).toBe(true);
+      expect(store.listAudit('g1').some((a) => a.action === 'captains.add')).toBe(true);
+      const ch = { Authorization: `Bearer ${tok(CAP)}` };
+      const capMe = await (await fetch(`${base}/api/me`, { headers: ch })).json() as { tabs: Record<string, boolean> };
+      expect(capMe.tabs).toMatchObject({ admin: true, captain: true, help: true, ops: false });
+      expect((await fetch(`${base}/api/admin/state`, { headers: ch })).status).toBe(200);
+      expect((await act(CAP, { action: 'claims.approve', userId: '800000000000000008' })).status).toBe(403);
+      expect((await act(ADMIN, { action: 'settings.save', settings: { captainPerms: { approveLinks: true, opsGrants: true }, visibility: { ops: { members: false, unlinked: false, unconfirmed: false, captains: true, roles: [] } } } })).status).toBe(200);
+      const capMe2 = await (await fetch(`${base}/api/me`, { headers: ch })).json() as { tabs: Record<string, boolean> };
+      expect(capMe2.tabs.ops).toBe(true);
+      expect((await act(CAP, { action: 'claims.approve', userId: '800000000000000008' })).status).not.toBe(403); // no pending claim → 400/404, not forbidden
+      expect((await act(CAP, { action: 'admins.add', userId: '800000000000000008' })).status).toBe(403);
+      expect((await act(CAP, { action: 'grants.add', kind: 'user', targetId: '800000000000000008', scope: 'live', preset: '1h' })).status).toBe(403);
+      expect((await act(CAP, { action: 'settings.save', settings: { visibility: { live: { members: true } } } })).status).toBe(403);
+      expect((await fetch(`${base}/api/admin/backup`, { headers: ch })).status).toBe(403);
+      expect((await act(ADMIN, { action: 'captains.remove', userId: CAP })).status).toBe(200);
+      expect(store.isCaptain('g1', CAP)).toBe(false);
     } finally { app.hub.stop(); srv.close(); }
   });
 });
 
 describe('strings', () => {
   it('new web and bot strings exist in EN and GR', () => {
-    for (const k of ['tabAlerts', 'tabOps', 'tabAdmin', 'tabMini', 'alertsTitle', 'opsTitle', 'admTitle', 'heatLayer', 'townHistory', 'miniTitle', 'refreshNow', 'admVisHint', 'admFeatRuler', 'admColUnconfirmed'] as const) {
+    for (const k of ['tabAlerts', 'tabOps', 'tabAdmin', 'tabMini', 'tabHelp', 'alertsTitle', 'opsTitle', 'admTitle', 'heatLayer', 'townHistory', 'miniTitle', 'refreshNow', 'admVisHint', 'admFeatRuler', 'admColUnconfirmed', 'admColCaptains', 'helpTitle', 'admCapApprove'] as const) {
       expect(WEB_STRINGS.en[k]).toBeTruthy();
       expect(WEB_STRINGS.el[k]).toBeTruthy();
       expect(WEB_STRINGS.el[k]).not.toBe(WEB_STRINGS.en[k]);

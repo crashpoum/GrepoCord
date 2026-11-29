@@ -58,7 +58,7 @@ export interface BotGuilds {
 }
 export interface WebDeps { ctx: Ctx; guilds: BotGuilds; secret: string; staticDir?: string | null; fetchImpl?: typeof fetch; hub?: LiveHub; islands?: IslandCache; gpcdn?: GpCdn; marks?: MarksService; gg?: GgService; admin?: AdminService; now?: () => number }
 /** Tabs of the single-page app (also the /go/<tab> personal-link targets). */
-export const APP_TABS = ['live', 'map', 'troops', 'alerts', 'ops', 'admin', 'mini'] as const;
+export const APP_TABS = ['live', 'map', 'troops', 'alerts', 'ops', 'help', 'admin', 'mini'] as const;
 export type AppTab = (typeof APP_TABS)[number];
 const isTab = (t: string): t is AppTab => (APP_TABS as readonly string[]).includes(t);
 
@@ -364,7 +364,7 @@ export function createWebApp(deps: WebDeps) {
     }
 
     // ---- Personal link from /live or /map: token in the query -> session cookie -> clean URL
-    const go = /^\/go\/(live|map|troops|alerts|ops|admin|mini|guest)$/.exec(p);
+    const go = /^\/go\/(live|map|troops|alerts|ops|help|admin|mini|guest)$/.exec(p);
     if (req.method === 'GET' && go) {
       const r = check<WebSession>(url.searchParams.get('t'), secret, now());
       if (!r.ok) {
@@ -459,7 +459,7 @@ export function createWebApp(deps: WebDeps) {
       }
       if (p === '/api/admin/state' || p === '/api/admin/action' || p === '/api/admin/backup') {
         const v = await viewer();
-        if (!v.admin) return deny();
+        if (!v.admin && !v.captain) return deny();
         if (p === '/api/admin/state') return json(res, 200, await admin.state(s.g, v), req);
         if (p === '/api/admin/backup') {
           if (!v.owner && !v.admin) return deny();
@@ -487,7 +487,7 @@ export function createWebApp(deps: WebDeps) {
           if (!v) { res.writeHead(204, { 'Cache-Control': 'no-store' }); return void res.end(); }
           const vw = await viewer();
           const dh = admin.settings(s.g).drawing.defaultHours;
-          return json(res, 200, { ...v, canClearAll: v.canClearAll || vw.admin, canDraw: admin.canDraw(vw, s.g), defaultTtl: dh === 1 ? '1h' : dh === 6 ? '6h' : dh === 168 ? '7d' : '24h' });
+          return json(res, 200, { ...v, canClearAll: v.canClearAll || vw.admin || (vw.captain && admin.settings(s.g).captainPerms.moderateDraw), canDraw: admin.canDraw(vw, s.g), defaultTtl: dh === 1 ? '1h' : dh === 6 ? '6h' : dh === 168 ? '7d' : '24h' });
         }
         if (!admin.canDraw(await viewer(), s.g)) return json(res, 403, { error: t(lang, 'web.marks.denied') });
         let body: Record<string, unknown>;

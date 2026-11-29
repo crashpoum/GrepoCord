@@ -1,0 +1,131 @@
+/**
+ * Copy for the in-app Help tab (EN + GR). Kept here so the UI and tests share one source,
+ * and so we can guarantee the text never names a particular third-party client.
+ */
+export type HelpLang = 'en' | 'el';
+
+export interface HelpCmd {
+  en: string;
+  el: string;
+  enDesc: string;
+  elDesc: string;
+  subs?: { en: string; el: string; enDesc: string; elDesc: string }[];
+}
+
+export const HELP_COMMANDS: HelpCmd[] = [
+  { en: 'help', el: 'βοήθεια', enDesc: 'Show what this bot can do', elDesc: 'Τι μπορεί να κάνει το bot' },
+  { en: 'setup', el: 'ρυθμίσεις', enDesc: 'Server settings (admins)', elDesc: 'Ρυθμίσεις server (διαχειριστές)',
+    subs: [
+      { en: 'world', el: 'κόσμος', enDesc: 'Set the default world', elDesc: 'Ορισμός προεπιλεγμένου κόσμου' },
+      { en: 'language', el: 'γλώσσα', enDesc: 'Bot language for this server', elDesc: 'Γλώσσα του bot για τον server' },
+      { en: 'show', el: 'εμφάνιση', enDesc: 'Show current settings', elDesc: 'Εμφάνιση ρυθμίσεων' },
+    ] },
+  { en: 'player', el: 'παίκτης', enDesc: 'Player stats and history chart', elDesc: 'Στατιστικά και γράφημα παίκτη' },
+  { en: 'alliance', el: 'συμμαχία', enDesc: 'Alliance stats and history chart', elDesc: 'Στατιστικά και γράφημα συμμαχίας' },
+  { en: 'radar', el: 'ραντάρ', enDesc: 'Find inactive players and ghost towns', elDesc: 'Εύρεση ανενεργών παικτών και πόλεων-φαντασμάτων',
+    subs: [
+      { en: 'inactive', el: 'ανενεργοί', enDesc: 'Players with no growth or battle-point change for N hours', elDesc: 'Παίκτες χωρίς ανάπτυξη/πόντους μάχης για Ν ώρες' },
+      { en: 'ghosts', el: 'φαντάσματα', enDesc: 'Ghost towns (no owner)', elDesc: 'Πόλεις-φαντάσματα (χωρίς ιδιοκτήτη)' },
+      { en: 'soft', el: 'μαλακοί', enDesc: 'Soft targets near your towns or alliance', elDesc: 'Μαλακοί στόχοι κοντά στις πόλεις ή τη συμμαχία σου' },
+    ] },
+  { en: 'quitrisk', el: 'κίνδυνος_αποχώρησης', enDesc: 'Who is likely to quit or go inactive (public trends)', elDesc: 'Ποιος μάλλον θα σταματήσει ή θα γίνει ανενεργός (δημόσιες τάσεις)' },
+  { en: 'feed', el: 'ροή', enDesc: 'Automatic feeds (admins)', elDesc: 'Αυτόματες ροές (διαχειριστές)' },
+  { en: 'verify', el: 'επαλήθευση', enDesc: 'Link your Discord account to your in-game player with a town-name code', elDesc: 'Σύνδεση του Discord σου με τον παίκτη σου με κωδικό στο όνομα πόλης',
+    subs: [
+      { en: 'start', el: 'έναρξη', enDesc: 'Get a code to put in one of your town names', elDesc: 'Πάρε κωδικό για να τον βάλεις σε όνομα πόλης' },
+      { en: 'check', el: 'έλεγχος', enDesc: 'Check your code now', elDesc: 'Έλεγξε τον κωδικό τώρα' },
+      { en: 'status', el: 'κατάσταση', enDesc: 'Show your link', elDesc: 'Δείξε τη σύνδεσή σου' },
+      { en: 'unlink', el: 'αποσύνδεση', enDesc: 'Remove your link', elDesc: 'Αφαίρεσε τη σύνδεση' },
+    ] },
+  { en: 'roles', el: 'ρόλοι', enDesc: 'Automatic roles from in-game alliance (admins)', elDesc: 'Αυτόματοι ρόλοι από συμμαχία (διαχειριστές)' },
+  { en: 'top', el: 'κορυφαίοι', enDesc: 'Rankings and daily or hourly scoreboards', elDesc: 'Κατατάξεις και ημερήσιοι/ωριαίοι πίνακες' },
+  { en: 'wars', el: 'πόλεμοι', enDesc: 'Who an alliance took towns from and lost towns to', elDesc: 'Από ποιους πήρε και σε ποιους έχασε πόλεις μια συμμαχία' },
+  { en: 'changes', el: 'αλλαγές', enDesc: 'Alliance join/leave history', elDesc: 'Ιστορικό εισόδων/αποχωρήσεων συμμαχιών' },
+  { en: 'conquests', el: 'κατακτήσεις', enDesc: 'Conquest history', elDesc: 'Ιστορικό κατακτήσεων' },
+  { en: 'town', el: 'πόλη', enDesc: 'Search towns, see details and a local radar', elDesc: 'Αναζήτηση πόλεων, στοιχεία και τοπικό ραντάρ' },
+  { en: 'intel', el: 'πληροφορίες', enDesc: 'Indexed towns and troops from this server’s GrepoData City Indexer', elDesc: 'Ευρετήρια πόλεων και στρατευμάτων από τον City Indexer του GrepoData σε αυτόν τον server' },
+  { en: 'grepodata', el: 'grepodata', enDesc: 'GrepoData account for intel (admins, private replies)', elDesc: 'Λογαριασμός GrepoData για πληροφορίες (διαχειριστές, ιδιωτικές απαντήσεις)' },
+  { en: 'warroom', el: 'αίθουσα_πολέμου', enDesc: 'Auto-updating war-room board (admins)', elDesc: 'Πίνακας πολέμου που ενημερώνεται μόνος του (διαχειριστές)' },
+  { en: 'alerts', el: 'ειδοποιήσεις', enDesc: 'DM alerts when enemies act near your towns', elDesc: 'DM όταν εχθροί δρουν κοντά στις πόλεις σου' },
+  { en: 'op', el: 'επιχείρηση', enDesc: 'Plan a timed op: everyone gets their own send time', elDesc: 'Σχεδίαση συγχρονισμένης επίθεσης: ο καθένας παίρνει τη δική του ώρα αποστολής' },
+  { en: 'report', el: 'αναφορά', enDesc: 'Parse and store battle or spy reports, then search them by town', elDesc: 'Ανάλυση και αποθήκευση αναφορών μάχης/κατασκοπείας, αναζήτηση ανά πόλη' },
+  { en: 'newspaper', el: 'εφημερίδα', enDesc: 'Weekly world newspaper (admins)', elDesc: 'Εβδομαδιαία εφημερίδα του κόσμου (διαχειριστές)' },
+  { en: 'live', el: 'ζωντανά', enDesc: 'Live window: shared commands and latest intel (Activity or browser)', elDesc: 'Ζωντανό παράθυρο: κοινές εντολές και πρόσφατες πληροφορίες (Activity ή browser)' },
+  { en: 'map', el: 'χάρτης', enDesc: 'Interactive world map with a conquest timeline (Activity or browser)', elDesc: 'Διαδραστικός χάρτης κόσμου με χρονολόγιο κατακτήσεων (Activity ή browser)' },
+  { en: 'sync', el: 'συγχρονισμός', enDesc: 'Key so a compatible client userscript can push your data to this server', elDesc: 'Κλειδί ώστε ένα συμβατό userscript πελάτη να στέλνει τα δεδομένα σου σε αυτόν τον server',
+    subs: [
+      { en: 'link', el: 'σύνδεση', enDesc: 'Get a private sync key, or replace your existing key', elDesc: 'Πάρε ιδιωτικό κλειδί, ή αντικατέστησε το υπάρχον' },
+      { en: 'unlink', el: 'αποσύνδεση', enDesc: 'Delete your key and all synced data from this server', elDesc: 'Διέγραψε το κλειδί και όλα τα συγχρονισμένα δεδομένα' },
+    ] },
+  { en: 'iam', el: 'είμαι', enDesc: 'Link your Discord to your in-game player (a captain or admin confirms)', elDesc: 'Σύνδεσε το Discord σου με τον παίκτη σου (επιβεβαιώνει λοχαγός ή διαχειριστής)' },
+  { en: 'activity', el: 'δραστηριότητα', enDesc: 'When a player is usually active (24-hour clock)', elDesc: 'Πότε είναι συνήθως ενεργός ένας παίκτης (ρολόι 24 ωρών)' },
+  { en: 'admin', el: 'διαχείριση', enDesc: 'Open the admin panel (bot admins and captains)', elDesc: 'Άνοιγμα του πίνακα διαχείρισης (διαχειριστές του bot και λοχαγοί)' },
+];
+
+export const HELP_CONTEXT_MENU: HelpCmd = {
+  en: 'Parse report', el: 'Ανάλυση αναφοράς',
+  enDesc: 'Right-click a message to parse a pasted or attached battle report',
+  elDesc: 'Δεξί κλικ σε μήνυμα για ανάλυση επικολλημένης ή συνημμένης αναφοράς μάχης',
+};
+
+export interface HelpBlock { title: string; body: string }
+
+export function helpGuide(lang: HelpLang): HelpBlock[] {
+  if (lang === 'el') return [
+    { title: 'Καρτέλες', body: 'Το Ζωντανά δείχνει τις κοινές εντολές που κινούνται τώρα. Ο Χάρτης είναι ο κόσμος με πόλεις, κατακτήσεις και εργαλεία. Τα Στρατεύματα, οι Ειδοποιήσεις και οι Επιχειρήσεις δείχνουν δεδομένα που μοιράζονται τα μέλη με ένα συμβατό userscript πελάτη. Το Μίνι είναι η ίδια ζωντανή εικόνα για το κινητό. Η Βοήθεια είναι αυτός ο οδηγός. Η Διαχείριση είναι μόνο για διαχειριστές του bot και λοχαγούς.' },
+    { title: 'Εργαλεία χάρτη', body: 'Μπορείς να σχεδιάσεις πάνω στον χάρτη, να μετρήσεις χρόνο διαδρομής με τον χάρακα, να δεις δακτυλίους εμβέλειας επίθεσης, θερμικό χάρτη και βέλη ζωντανών κινήσεων, και να ανανεώσεις χειροκίνητα τα ζωντανά δεδομένα. Ποιος βλέπει κάθε καρτέλα ή εργαλείο το ορίζει ο διαχειριστής στον πίνακα Πρόσβασης.' },
+    { title: 'Ποιος βλέπει τι', body: 'Οι διαχειριστές και ο ιδιοκτήτης τα βλέπουν όλα. Οι λοχαγοί, τα μέλη, οι ασύνδετοι και οι ανεπιβεβαίωτοι φαίνονται ως στήλες στον πίνακα, μαζί με τους ρόλους του Discord. Ένας τσεκαρισμένος ρόλος αρκεί από μόνος του.' },
+  ];
+  return [
+    { title: 'Tabs', body: 'Live shows the shared commands moving right now. Map is the world with towns, conquests and tools. Troops, Alerts and Ops show data that members share with a compatible client userscript. Mini is the same live picture for a phone. Help is this guide. Admin is only for bot admins and captains.' },
+    { title: 'Map tools', body: 'You can draw on the map, measure travel time with the ruler, show attack-range rings, a heatmap and live movement arrows, and refresh live data by hand. Who sees each tab or tool is set by the admin in the Access matrix.' },
+    { title: 'Who sees what', body: 'Bot admins and the owner always see everything. Captains, members, unlinked and unconfirmed users are columns in that matrix, together with Discord roles. A ticked role is enough on its own.' },
+  ];
+}
+
+export function helpSetup(lang: HelpLang): HelpBlock[] {
+  if (lang === 'el') return [
+    { title: '1. Κόσμος και γλώσσα', body: 'Ένας διαχειριστής του Discord τρέχει /ρυθμίσεις κόσμος και /ρυθμίσεις γλώσσα. Το bot δουλεύει μέσα σε server, όχι σε προσωπικά μηνύματα.' },
+    { title: '2. Διακριτικό GrepoData', body: 'Για πληροφορίες City Indexer, ένας διαχειριστής του bot βάζει το διακριτικό του server με /grepodata token. Κάθε διακριτικό GrepoData ανήκει σε έναν μόνο Discord server. Η απάντηση είναι ιδιωτική.' },
+    { title: '3. Κανάλια', body: 'Στον πίνακα διαχείρισης όρισε κανάλια για ειδοποιήσεις επιθέσεων, αιτήματα σύνδεσης /είμαι, ζωντανό πίνακα, κατακτήσεις και ανακοινώσεις. Το κανάλι ειδοποιήσεων είναι το πρώτο που χρειάζεσαι αν θέλεις πινγκ για εισερχόμενες επιθέσεις.' },
+    { title: '4. Σύνδεση παικτών', body: 'Τα μέλη συνδέονται είτε με /είμαι (ένας λοχαγός ή διαχειριστής πατάει Έγκριση στο κανάλι ή στον πίνακα) είτε με /επαλήθευση έναρξη, βάζοντας τον κωδικό σε όνομα πόλης, και μετά /επαλήθευση έλεγχος.' },
+    { title: '5. Κλειδιά συγχρονισμού', body: 'Για στρατεύματα, εισερχόμενες και επιχειρήσεις, κάθε μέλος τρέχει /συγχρονισμός σύνδεση και κολλάει το κλειδί σε ένα συμβατό userscript πελάτη. Το userscript στέλνει μόνο ό,τι δείχνει ήδη ο πελάτης του παιχνιδιού. Δεν γίνονται επιπλέον αιτήματα στο παιχνίδι.' },
+    { title: '6. Ρόλοι', body: 'Με /ρόλοι ένας διαχειριστής μπορεί να δίνει αυτόματα ρόλο Discord στους επαληθευμένους και ανά συμμαχία. Αυτό είναι ξεχωριστό από τους λοχαγούς, που ορίζονται ένας-ένας με το Discord user id στον πίνακα, στην ενότητα Διαχειριστές.' },
+    { title: '7. Πίνακας πρόσβασης', body: 'Στην ενότητα «Ποιος βλέπει τι» τσέκαρε, ανά καρτέλα και εργαλείο, αν το βλέπουν ασύνδετοι, ανεπιβεβαίωτοι, μέλη, λοχαγοί και συγκεκριμένοι ρόλοι. Από εκεί ορίζονται και τα δικαιώματα των λοχαγών (εγκρίσεις /είμαι, ανακοινώσεις, σχέδια, ειδοποιήσεις, άδειες επιχειρήσεων).' },
+  ];
+  return [
+    { title: '1. World and language', body: 'A Discord server admin runs /setup world and /setup language. The bot only works in a server, not in direct messages.' },
+    { title: '2. GrepoData token', body: 'For City Indexer intel, a bot admin pastes this server’s token with /grepodata token. Each GrepoData token belongs to one Discord server only. The reply is private.' },
+    { title: '3. Channels', body: 'In the admin panel, set channels for incoming-attack pings, /iam link requests, the live board, conquests and announcements. The alerts channel is the first one you want if you need pings for incoming attacks.' },
+    { title: '4. Linking players', body: 'Members link either with /iam (a captain or admin hits Approve in the channel or in the panel) or with /verify start, putting the code in a town name, then /verify check.' },
+    { title: '5. Sync keys', body: 'For troops, incoming and ops, each member runs /sync link and pastes the key into a compatible client userscript. The userscript sends only what that game client already shows. There are no extra game requests.' },
+    { title: '6. Roles', body: 'With /roles an admin can automatically give a Discord role to verified members and per alliance. That is separate from captains, who are assigned one Discord user at a time in the admin panel, under Admins.' },
+    { title: '7. Access matrix', body: 'Under “Who sees what”, tick, per tab and tool, whether unlinked, unconfirmed and linked members, captains, and specific Discord roles can see it. Captain permissions (approving /iam, announcements, drawings, alert settings, ops grants) are set there too.' },
+  ];
+}
+
+export function helpFaq(lang: HelpLang): HelpBlock[] {
+  if (lang === 'el') return [
+    { title: 'Δεν βλέπω τις εντολές του bot', body: 'Η καθολική καταχώριση στις εντολές του Discord μπορεί να κάνει έως περίπου 1 ώρα μέχρι να εμφανιστούν σε όλους τους server. Δοκίμασε αργότερα ή άνοιξε ξανά το Discord. Αν ο server μόλις πρόσθεσε το bot, περίμενε λίγο.' },
+    { title: 'Το διακριτικό GrepoData', body: 'Ένα διακριτικό GrepoData δουλεύει σε έναν μόνο Discord server. Μην το βάλεις σε δεύτερο server. Αν λήξει, ξανατρέξε /grepodata token.' },
+    { title: '«Δουλεύει μόνο σε server»', body: 'Οι περισσότερες εντολές χρειάζονται guild: τρέξε τις σε κανάλι του server, όχι σε προσωπικό μήνυμα προς το bot.' },
+    { title: 'Διέρρευσε το κλειδί συγχρονισμού μου', body: 'Τρέξε πάλι /συγχρονισμός σύνδεση για να βγει νέο κλειδί (το παλιό σταματά να δουλεύει) ή /συγχρονισμός αποσύνδεση για να διαγραφούν το κλειδί και τα συγχρονισμένα δεδομένα. Ένας διαχειριστής μπορεί επίσης να ανακαλέσει το κλειδί από τον πίνακα, στην ενότητα Συγχρονισμός.' },
+    { title: 'Απόρρητο και αιτήματα στο παιχνίδι', body: 'Το συμβατό userscript πελάτη στέλνει μόνο ό,τι δείχνει ήδη ο πελάτης του παιχνιδιού για εσένα (στρατεύματα, εισερχόμενες, σχεδιασμένες αποστολές). Δεν ανοίγει επιπλέον αιτήματα προς το παιχνίδι και δεν παίζει το παιχνίδι για λογαριασμό σου. Μπορείς να το κλείσεις ή να ανακαλέσεις το κλειδί ανά πάσα στιγμή.' },
+  ];
+  return [
+    { title: 'I can’t see the bot’s commands', body: 'Global registration of Discord commands can take up to about an hour before they show up in every server. Try again later, or restart the Discord app. If the bot was just added to the server, give it a little time.' },
+    { title: 'The GrepoData token', body: 'A GrepoData token works on one Discord server only. Do not paste the same token into a second server. If it expires, run /grepodata token again.' },
+    { title: '“Only works in a server”', body: 'Most commands need a guild: run them in a server channel, not in a direct message to the bot.' },
+    { title: 'My sync key leaked', body: 'Run /sync link again to get a new key (the old one stops working), or /sync unlink to delete the key and all synced data. A bot admin can also revoke the key from the admin panel, under Sync.' },
+    { title: 'Privacy and game requests', body: 'A compatible client userscript sends only what that game client already shows for you (troops, incoming, planned sends). It does not make extra requests to the game and it does not play the game for you. You can turn it off or revoke the key at any time.' },
+  ];
+}
+
+/** Flattened text for tests (no particular third-party client name should appear). */
+export function helpAllText(): string {
+  const bits: string[] = [];
+  const add = (c: HelpCmd) => { bits.push(c.en, c.el, c.enDesc, c.elDesc, ...(c.subs ?? []).flatMap((x) => [x.en, x.el, x.enDesc, x.elDesc])); };
+  HELP_COMMANDS.forEach(add); add(HELP_CONTEXT_MENU);
+  for (const lang of ['en', 'el'] as const) for (const fn of [helpGuide, helpSetup, helpFaq]) for (const b of fn(lang)) bits.push(b.title, b.body);
+  return bits.join('\n');
+}

@@ -11,6 +11,7 @@ import { TroopsScreen, type TroopsView } from './troops.js';
 import { AlertsScreen } from './alerts.js';
 import { OpsScreen } from './ops.js';
 import { AdminScreen } from './admin.js';
+import { HelpScreen } from './help.js';
 import { MiniScreen } from './mini.js';
 import { SIDE_COLOR } from './geo.js';
 import type { FeedView } from './ui.js';
@@ -19,7 +20,7 @@ import type { TownPanel } from '../../src/web/townPanel.js';
 
 declare global { interface Window { __GC?: { clientId: string; oauth: boolean; lang: WebLang } } }
 interface Me { user: string | null; guildId: string; guild: string | null; world: string | null; lang: WebLang; me: number | null; exp: number; units: Record<string, string>; error: string | null;
-  tabs?: { live?: boolean; map?: boolean; mini?: boolean; troops?: boolean; alerts?: boolean; ops?: boolean; admin?: boolean; guest?: boolean; owner?: boolean; draw?: boolean; ruler?: boolean; range?: boolean; heatmap?: boolean; movements?: boolean; refresh?: boolean; link?: string }; colors?: { own: string | null; ally: string | null; enemy: string | null }; planner?: { windowMin: number; timezone: string } }
+  tabs?: { live?: boolean; map?: boolean; mini?: boolean; troops?: boolean; alerts?: boolean; ops?: boolean; help?: boolean; admin?: boolean; guest?: boolean; owner?: boolean; captain?: boolean; draw?: boolean; ruler?: boolean; range?: boolean; heatmap?: boolean; movements?: boolean; refresh?: boolean; link?: string }; colors?: { own: string | null; ally: string | null; enemy: string | null }; planner?: { windowMin: number; timezone: string } }
 
 const cfg = window.__GC ?? { clientId: '', oauth: false, lang: 'en' as WebLang };
 const app = document.getElementById('app')!;
@@ -30,10 +31,10 @@ export const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
 const SKEY = 'gc_session';
 let session: string | null = null;
 const inActivity = new URLSearchParams(location.search).has('frame_id');
-type Tab = 'live' | 'map' | 'troops' | 'alerts' | 'ops' | 'admin' | 'mini';
-const ALL_TABS: Tab[] = ['live', 'map', 'troops', 'alerts', 'ops', 'admin', 'mini'];
-const TAB_ICON: Record<Tab, string> = { live: '📡', map: '🗺️', troops: '🛡️', alerts: '🚨', ops: '🎯', admin: '⚙️', mini: '📱' };
-const TAB_KEY: Record<Tab, WebKey> = { live: 'tabLive', map: 'tabMap', troops: 'tabTroops', alerts: 'tabAlerts', ops: 'tabOps', admin: 'tabAdmin', mini: 'tabMini' };
+type Tab = 'live' | 'map' | 'troops' | 'alerts' | 'ops' | 'help' | 'admin' | 'mini';
+const ALL_TABS: Tab[] = ['live', 'map', 'troops', 'alerts', 'ops', 'help', 'admin', 'mini'];
+const TAB_ICON: Record<Tab, string> = { live: '📡', map: '🗺️', troops: '🛡️', alerts: '🚨', ops: '🎯', help: '❓', admin: '⚙️', mini: '📱' };
+const TAB_KEY: Record<Tab, WebKey> = { live: 'tabLive', map: 'tabMap', troops: 'tabTroops', alerts: 'tabAlerts', ops: 'tabOps', help: 'tabHelp', admin: 'tabAdmin', mini: 'tabMini' };
 const pathTab = location.pathname.split('/')[1] as Tab;
 let tab: Tab = ALL_TABS.includes(pathTab) ? pathTab : 'live';
 /** Phones opening the plain dashboard get the mini view first (the full view is one tap away). */
@@ -125,7 +126,7 @@ function renderShell() {
 function tabs(): Tab[] {
   const t = me?.tabs;
   if (!t) return ['live', 'map', 'troops'];
-  if (t.guest) return (['live', 'map'] as Tab[]).filter((x) => t[x] !== false);
+  if (t.guest) return (['live', 'map', 'help'] as Tab[]).filter((x) => t[x] !== false);
   return ALL_TABS.filter((x) => x === 'admin' ? !!t.admin : t[x] !== false);
 }
 
@@ -155,11 +156,12 @@ function switchTab(t: Tab) {
   liveScreen?.destroy(); liveScreen = null;
   troopsScreen?.destroy(); troopsScreen = null;
   feedScreen?.destroy(); feedScreen = null;
+  helpScreen?.destroy(); helpScreen = null;
   adminScreen?.destroy(); adminScreen = null;
   miniScreen?.destroy(); miniScreen = null;
   renderShell();
   if (t === 'live') void startLive(); else if (t === 'map') void startMap(); else if (t === 'troops') void startTroops();
-  else if (t === 'alerts' || t === 'ops') void startFeed(t); else if (t === 'admin') startAdmin(); else void startMini();
+  else if (t === 'alerts' || t === 'ops') void startFeed(t); else if (t === 'help') startHelp(); else if (t === 'admin') startAdmin(); else void startMini();
 }
 
 function fail(e: unknown) {
@@ -239,6 +241,7 @@ async function startTroops() {
 
 // ---------------------------------------------------------------- alerts / ops / admin / mini
 let feedScreen: AlertsScreen | OpsScreen | null = null;
+let helpScreen: HelpScreen | null = null;
 let adminScreen: AdminScreen | null = null;
 let miniScreen: MiniScreen | null = null;
 async function pollFeed() {
@@ -255,6 +258,11 @@ async function startFeed(t: 'alerts' | 'ops') {
   feedScreen = t === 'alerts' ? new AlertsScreen(v, o) : new OpsScreen(v, o);
   (window as unknown as { __gcFeed?: unknown }).__gcFeed = feedScreen;
   await pollFeed();
+}
+function startHelp() {
+  const v = document.getElementById('view')!;
+  v.style.overflow = 'auto';
+  helpScreen = new HelpScreen(v, { L, esc, lang, units: me.units });
 }
 function startAdmin() {
   const v = document.getElementById('view')!;

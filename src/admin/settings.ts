@@ -5,13 +5,13 @@
 import type { IncomingType } from '../web/syncFeeds.js';
 
 /** Every tab and map tool the admin can show or hide per member kind and Discord role. */
-export const FEATURES = ['live', 'map', 'mini', 'troops', 'alerts', 'ops', 'draw', 'ruler', 'range', 'heatmap', 'movements', 'refresh'] as const;
+export const FEATURES = ['live', 'map', 'mini', 'troops', 'alerts', 'ops', 'help', 'draw', 'ruler', 'range', 'heatmap', 'movements', 'refresh'] as const;
 export type FeatureId = typeof FEATURES[number];
 export const isFeature = (s: string): s is FeatureId => (FEATURES as readonly string[]).includes(s);
 /** @deprecated Use FeatureId; kept so older grant/tab typings still compile. */
 export type TabId = FeatureId;
 export type Who = 'all' | 'linked' | 'roles' | 'admins';
-export interface Visibility { members: boolean; unlinked: boolean; unconfirmed: boolean; roles: string[] }
+export interface Visibility { members: boolean; unlinked: boolean; unconfirmed: boolean; captains: boolean; roles: string[] }
 export interface Tracker { on: boolean; channelId: string | null }
 export interface AdminSettings {
   alerts: { channelId: string | null; roleId: string | null; minSize: number; types: IncomingType[] };
@@ -25,18 +25,24 @@ export interface AdminSettings {
   trackers: { board: Tracker; conquests: Tracker; ghosts: Tracker & { radius: number } };
   linking: { adminChannelId: string | null; unconfirmed: 'full' | 'basic'; allowAnyAlliance: boolean };
   planner: { windowMin: number; timezone: string };
+  /** What a listed captain may do. Owner and bot admins ignore this (they can do everything except owner-only actions). */
+  captainPerms: CaptainPerms;
 }
 
-export const visOpen = (): Visibility => ({ members: true, unlinked: true, unconfirmed: true, roles: [] });
-export const visAdmins = (): Visibility => ({ members: false, unlinked: false, unconfirmed: false, roles: [] });
-export const visLinked = (): Visibility => ({ members: true, unlinked: false, unconfirmed: true, roles: [] });
+export const CAPTAIN_PERMS = ['approveLinks', 'announce', 'moderateDraw', 'alertSettings', 'opsGrants', 'createTeams'] as const;
+export type CaptainPerm = typeof CAPTAIN_PERMS[number];
+export type CaptainPerms = Record<CaptainPerm, boolean>;
+export const DEFAULT_CAPTAIN_PERMS: CaptainPerms = { approveLinks: false, announce: false, moderateDraw: false, alertSettings: false, opsGrants: false, createTeams: false };
+export const visOpen = (): Visibility => ({ members: true, unlinked: true, unconfirmed: true, captains: true, roles: [] });
+export const visAdmins = (): Visibility => ({ members: false, unlinked: false, unconfirmed: false, captains: false, roles: [] });
+export const visLinked = (): Visibility => ({ members: true, unlinked: false, unconfirmed: true, captains: true, roles: [] });
 
 export const DEFAULT_SETTINGS: AdminSettings = {
   alerts: { channelId: null, roleId: null, minSize: 0, types: ['attack', 'conquest', 'revolt'] },
   visibility: {
     live: visOpen(), map: visOpen(), mini: visOpen(), refresh: visOpen(),
     ruler: visOpen(), range: visOpen(), heatmap: visOpen(), movements: visOpen(), draw: visOpen(),
-    troops: visOpen(), alerts: visOpen(), ops: visAdmins(),
+    troops: visOpen(), alerts: visOpen(), ops: visAdmins(), help: visOpen(),
   },
   colors: { own: null, ally: null, enemy: null },
   ownAlliances: [],
@@ -46,6 +52,7 @@ export const DEFAULT_SETTINGS: AdminSettings = {
   trackers: { board: { on: false, channelId: null }, conquests: { on: false, channelId: null }, ghosts: { on: false, channelId: null, radius: 15 } },
   linking: { adminChannelId: null, unconfirmed: 'full', allowAnyAlliance: false },
   planner: { windowMin: 5, timezone: 'Europe/Athens' },
+  captainPerms: { ...DEFAULT_CAPTAIN_PERMS },
 };
 
 const SNOW = /^\d{5,25}$/;
@@ -58,20 +65,21 @@ const who = (v: unknown, d: Who): Who => (v === 'all' || v === 'linked' || v ===
 /** Turn a (possibly old {who,roles} or new matrix) row into the current Visibility shape. */
 export function migrateVisibility(raw: unknown, fallback: Visibility, unconfirmedAll = true): Visibility {
   if (!isObj(raw)) return { ...fallback, roles: [...fallback.roles] };
-  if ('members' in raw || 'unlinked' in raw || 'unconfirmed' in raw) {
+  if ('members' in raw || 'unlinked' in raw || 'unconfirmed' in raw || 'captains' in raw) {
+    const members = raw.members === true, unlinked = raw.unlinked === true;
     return {
-      members: raw.members === true,
-      unlinked: raw.unlinked === true,
+      members, unlinked,
       unconfirmed: raw.unconfirmed === true,
+      captains: 'captains' in raw ? raw.captains === true : members || unlinked,
       roles: 'roles' in raw ? snows(raw.roles) : [...fallback.roles],
     };
   }
   const w = who(raw.who, 'all');
   const roles = 'roles' in raw ? snows(raw.roles) : [...fallback.roles];
   if (w === 'admins') return visAdmins();
-  if (w === 'roles') return { members: false, unlinked: false, unconfirmed: false, roles };
-  if (w === 'linked') return { members: true, unlinked: false, unconfirmed: unconfirmedAll, roles: [] };
-  return { members: true, unlinked: true, unconfirmed: unconfirmedAll, roles: [] };
+  if (w === 'roles') return { members: false, unlinked: false, unconfirmed: false, captains: false, roles };
+  if (w === 'linked') return { members: true, unlinked: false, unconfirmed: unconfirmedAll, captains: true, roles: [] };
+  return { members: true, unlinked: true, unconfirmed: unconfirmedAll, captains: true, roles: [] };
 }
 
 const color = (v: unknown): string | null => (typeof v === 'string' && HEX.test(v) ? v.toLowerCase() : null);
@@ -135,6 +143,10 @@ export function sanitizeSettings(raw: unknown, base: AdminSettings = DEFAULT_SET
     if ('windowMin' in r.planner) o.planner.windowMin = int(r.planner.windowMin, 0, 120, 5);
     if ('timezone' in r.planner) o.planner.timezone = validTimezone(r.planner.timezone) ?? o.planner.timezone;
   }
+  if (isObj(r.captainPerms)) {
+    const p = r.captainPerms;
+    for (const k of CAPTAIN_PERMS) if (k in p) o.captainPerms[k] = p[k] === true;
+  }
   return o;
 }
 
@@ -143,7 +155,7 @@ export interface Grant { id: number; kind: 'user' | 'role'; targetId: string; sc
 export interface Viewer {
   userId: string;
   roles: string[] | null; // null = unknown (Discord not reachable): role rules then deny
-  owner: boolean; admin: boolean;
+  owner: boolean; admin: boolean; captain: boolean;
   /** 'confirmed' link, 'pending' /iam claim, or none. */
   link: 'confirmed' | 'pending' | 'none';
   guest: boolean;
@@ -166,6 +178,7 @@ export function canSee(tab: FeatureId, v: Viewer, s: AdminSettings, grants: Gran
   if (v.guest) return false;
   if (v.owner || v.admin) return true;
   const rule = s.visibility[tab] ?? visAdmins();
+  if (v.captain && rule.captains) return true;
   if (v.roles && rule.roles.some((r) => v.roles!.includes(r))) return true;
   if (v.link === 'confirmed' && rule.members) return true;
   if (v.link === 'none' && rule.unlinked) return true;
@@ -179,9 +192,27 @@ export function canDraw(v: Viewer, s: AdminSettings, grants: Grant[] = [], now =
 
 /** Admin actions and who may run them: admin-list changes and restore are owner-only. */
 export const OWNER_ONLY = new Set(['admins.add', 'admins.remove', 'backup.restore']);
-export function mayRun(action: string, v: Pick<Viewer, 'owner' | 'admin'>): boolean {
+/** Captain-panel actions and the captainPerms tick that unlocks them. */
+export const CAPTAIN_ACTIONS: Record<string, CaptainPerm> = {
+  'claims.approve': 'approveLinks', 'claims.reject': 'approveLinks', 'claims.assign': 'approveLinks', 'claims.bulk': 'approveLinks',
+  'announce.post': 'announce', 'announce.cancel': 'announce',
+  'marks.clear': 'moderateDraw',
+  'settings.save': 'alertSettings',
+  'grants.add': 'opsGrants', 'grants.remove': 'opsGrants',
+};
+export function mayRun(action: string, v: Pick<Viewer, 'owner' | 'admin'> & { captain?: boolean }, s?: AdminSettings, body?: Record<string, unknown>): boolean {
   if (v.owner) return true;
-  return v.admin && !OWNER_ONLY.has(action);
+  if (v.admin && !OWNER_ONLY.has(action)) return true;
+  if (!v.captain || !s) return false;
+  const perm = CAPTAIN_ACTIONS[action];
+  if (!perm || !s.captainPerms[perm]) return false;
+  if (action === 'settings.save') {
+    const st = body && typeof body === 'object' ? (body as { settings?: unknown }).settings : undefined;
+    const keys = st && typeof st === 'object' && !Array.isArray(st) ? Object.keys(st as object) : [];
+    return keys.length > 0 && keys.every((k) => k === 'alerts');
+  }
+  if (action === 'grants.add') return !body || body.scope === 'ops' || body.scope == null;
+  return true;
 }
 export function parseOwners(env: string | undefined): Set<string> {
   return new Set((env ?? '').split(/[\s,]+/).filter((x) => SNOW.test(x)));

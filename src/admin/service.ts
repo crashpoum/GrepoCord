@@ -62,27 +62,34 @@ export class AdminService {
     const guest = s.k === 'guest';
     const owner = !guest && this.isOwner(s.u);
     const admin = !guest && (owner || this.ctx.store.isAdmin(s.g, s.u));
+    const captain = !guest && !admin && this.ctx.store.isCaptain(s.g, s.u);
     const world = this.ctx.store.getGuild(s.g).world;
     const needRoles = !guest && !admin;
-    return { userId: s.u, roles: needRoles ? await this.roles(s.g, s.u) : [], owner, admin, link: guest ? 'none' : linkState(this.ctx.store, s.g, s.u, world), guest };
+    return { userId: s.u, roles: needRoles ? await this.roles(s.g, s.u) : [], owner, admin, captain, link: guest ? 'none' : linkState(this.ctx.store, s.g, s.u, world), guest };
   }
   can(tab: FeatureId, v: Viewer, g: string) { return canSee(tab, v, this.settings(g), this.grants(g), this.now()); }
   canDraw(v: Viewer, g: string) { return canDraw(v, this.settings(g), this.grants(g), this.now()); }
   /** Flags for /api/me: which tabs and tools to show. Guests always get live+map only. */
   async tabs(s: WebSession) {
     const v = await this.viewer(s);
-    const flags = Object.fromEntries(FEATURES.map((f) => [f, v.guest ? f === 'live' || f === 'map' : this.can(f, v, s.g)])) as Record<FeatureId, boolean>;
-    return { ...flags, admin: v.admin, owner: v.owner, guest: v.guest, link: v.link };
+    const flags = Object.fromEntries(FEATURES.map((f) => [f, v.guest ? f === 'live' || f === 'map' || f === 'help' : this.can(f, v, s.g)])) as Record<FeatureId, boolean>;
+    return { ...flags, admin: v.admin || v.captain, owner: v.owner, captain: v.captain, guest: v.guest, link: v.link };
   }
   /** Is this Discord user a bot admin here (owner or listed)? Used by the Approve/Reject buttons too. */
   isBotAdmin(g: string, u: string) { return this.isOwner(u) || this.ctx.store.isAdmin(g, u); }
+  isCaptain(g: string, u: string) { return this.ctx.store.isCaptain(g, u) && !this.isBotAdmin(g, u); }
+  /** Owner and bot admins always; a listed captain only if that tick is on. */
+  mayCaptain(g: string, u: string, perm: import('./settings.js').CaptainPerm) {
+    if (this.isBotAdmin(g, u)) return true;
+    return this.isCaptain(g, u) && this.settings(g).captainPerms[perm] === true;
+  }
 
   // ------------------------------------------------------------ panel state
   async state(g: string, v: Viewer) {
     const store = this.ctx.store;
     const gc = store.getGuild(g, config.defaultLang);
     const world = gc.world;
-    const snap = world ? await this.ctx.worlds.ensure(world).catch(() => null) : null;
+    const snap = world ? await this.ctx.worlds?.ensure(world).catch(() => null) ?? null : null;
     const pname = (id: number | null) => (id && snap?.players.get(id)?.name) || (id ? `#${id}` : null);
     const aname = (id: number) => snap?.alliances.get(id)?.name ?? `#${id}`;
     const b = this.bridge();
@@ -98,12 +105,12 @@ export class AdminService {
     const s = this.settings(g);
     const suggestions = snap ? suggestLinks(members, [...snap.players.values()].map((p) => ({ id: p.id, name: p.name })), taken, new Set([...links.map((l) => l.userId), ...pendings.map((c) => c.userId)])).slice(0, 50) : [];
     const topAlliances = snap ? [...snap.alliances.values()].sort((a, c) => c.points - a.points).slice(0, 60).map((a) => ({ id: a.id, name: a.name, points: a.points })) : [];
-    const lastRefreshSec = world ? this.ctx.worlds.lastRefreshAt(world) ?? null : null;
+    const lastRefreshSec = world ? this.ctx.worlds?.lastRefreshAt(world) ?? null : null;
     const lastRefresh = lastRefreshSec ? lastRefreshSec * 1000 : null; // WorldManager keeps unix seconds
     return {
-      me: { userId: v.userId, owner: v.owner, admin: v.admin }, ownerConfigured: this.owners.size > 0,
+      me: { userId: v.userId, owner: v.owner, admin: v.admin, captain: v.captain }, ownerConfigured: this.owners.size > 0,
       guild: { id: g, lang: gc.lang, world }, settings: s,
-      admins: store.listAdmins(g), owners: [...this.owners].map((u) => ({ userId: u, name: nm(u) })),
+      admins: store.listAdmins(g), captains: store.listCaptains(g), owners: [...this.owners].map((u) => ({ userId: u, name: nm(u) })),
       grants: store.listGrants(g).map((x) => ({ ...x, active: isActive(x, this.now()), name: x.kind === 'user' ? nm(x.targetId) : (b?.roles(g).find((r) => r.id === x.targetId)?.name ?? null) })),
       channels: b?.channels(g) ?? [], roles: b?.roles(g) ?? [],
       claims: pendings.map((c) => ({ ...c, player: pname(c.playerId), userName: c.userName ?? nm(c.userId) })),
@@ -122,8 +129,8 @@ export class AdminService {
 
   // ------------------------------------------------------------ actions
   async run(g: string, v: Viewer, who: string | null, action: string, body: Record<string, unknown>): Promise<ActionResult> {
-    if (!v.admin) return { status: 403, body: { error: 'forbidden' } };
-    if (!mayRun(action, v)) return { status: 403, body: { error: 'ownerOnly' } };
+    if (!v.admin && !v.captain) return { status: 403, body: { error: 'forbidden' } };
+    if (!mayRun(action, v, this.settings(g), body)) return { status: 403, body: { error: v.admin || v.owner ? 'ownerOnly' : 'forbidden' } };
     const r = await this.exec(g, v, action, body);
     if (r.status < 300) this.ctx.store.audit(g, v.userId, who, action, auditDetail(action, body), this.now());
     return r;
@@ -158,11 +165,26 @@ export class AdminService {
       case 'grants.add': {
         const kind = b.kind === 'role' ? 'role' : 'user', target = snow(b.targetId), scope = isFeature(String(b.scope)) ? String(b.scope) : 'ops';
         if (!target) return bad('target');
+        if (v.captain && !v.admin && scope !== 'ops') return bad('forbidden', 403);
         const exp = grantExpiry(b.preset, b.until, this.now());
         if (exp === 'bad') return bad('expiry');
         return ok({ id: store.addGrant({ guildId: g, kind, targetId: target, scope, expiresAt: exp, createdBy: v.userId, createdAt: this.now() }) });
       }
-      case 'grants.remove': return store.removeGrant(g, Number(b.id)) ? ok() : bad('notFound', 404);
+      case 'grants.remove': {
+        if (v.captain && !v.admin) {
+          const cur = store.listGrants(g).find((x) => x.id === Number(b.id));
+          if (!cur) return bad('notFound', 404);
+          if (cur.scope !== 'ops') return bad('forbidden', 403);
+        }
+        return store.removeGrant(g, Number(b.id)) ? ok() : bad('notFound', 404);
+      }
+      case 'captains.add': {
+        const u = snow(b.userId); if (!u) return bad('user');
+        if (this.isOwner(u) || store.isAdmin(g, u)) return bad('isAdmin');
+        store.addCaptain(g, u, typeof b.name === 'string' ? b.name.slice(0, 64) : await this.bridge()?.userName(g, u).catch(() => null) ?? null, v.userId, this.now());
+        return ok();
+      }
+      case 'captains.remove': { const u = snow(b.userId); if (!u) return bad('user'); return store.removeCaptain(g, u) ? ok() : bad('notFound', 404); }
       case 'sides.set': {
         if (!world) return bad('noWorld', 409);
         const id = await this.resolve(world, 'alliance', b.allianceId); if (!id) return bad('alliance');
@@ -260,6 +282,6 @@ export function auditDetail(action: string, b: Record<string, unknown>): string 
     case 'announce.post': return `${pick('channelId', 'at')} "${String(b.text ?? '').slice(0, 80)}"`;
     case 'backup.restore': return 'restore';
     case 'claims.bulk': return `${Array.isArray(b.items) ? b.items.length : 0} item(s)`;
-    default: return pick('userId', 'targetId', 'kind', 'scope', 'preset', 'until', 'allianceId', 'side', 'id', 'lang', 'label', 'hours', 'playerId');
+    default: return pick('userId', 'targetId', 'kind', 'scope', 'preset', 'until', 'allianceId', 'side', 'id', 'lang', 'label', 'hours', 'playerId', 'name');
   }
 }
