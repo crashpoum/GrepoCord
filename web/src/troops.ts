@@ -8,8 +8,34 @@ import { filterSnaps, totalUnits, gridH, townH, GG_LIMITS, type GgFilters, type 
 import { HOSTILE_SPELLS, fmtDur, fmtK, spellLabel } from '../../src/web/ggSpells.js';
 import { injectSprite, loadOfficialIcons, unitIcon, UNIT_ORDER } from './icons.js';
 
-interface Opts { L: (k: WebKey, v?: Record<string, string | number>) => string; esc: (s: unknown) => string; lang: WebLang; units: Record<string, string> }
+interface Opts { L: (k: WebKey, v?: Record<string, string | number>) => string; esc: (s: unknown) => string; lang: WebLang; units: Record<string, string>; scope?: string }
 export interface TroopsView { players: GgPlayerSnap[]; serverNow: number }
+
+export function cmpPlayer(a: { playerId: number; playerName: string; mine?: boolean }, b: { playerId: number; playerName: string; mine?: boolean }): number {
+  return Number(!!b.mine) - Number(!!a.mine) || a.playerName.localeCompare(b.playerName) || a.playerId - b.playerId;
+}
+export function cmpTown(a: { id: number; n: string }, b: { id: number; n: string }): number {
+  return a.n.localeCompare(b.n) || a.id - b.id;
+}
+export function troopsOpenKey(scope: string): string { return `gc.troops.open.${scope}`; }
+export function parseOpenState(raw: string | null): { players: number[]; towns: string[] } {
+  try {
+    const v = raw ? JSON.parse(raw) as unknown : null;
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return { players: [], towns: [] };
+    const o = v as { players?: unknown; towns?: unknown };
+    const players = Array.isArray(o.players) ? o.players.map(Number).filter((n) => Number.isFinite(n)) : [];
+    const towns = Array.isArray(o.towns) ? o.towns.map(String).filter(Boolean) : [];
+    return { players, towns };
+  } catch { return { players: [], towns: [] }; }
+}
+export function troopsViewKey(d: TroopsView): string {
+  return d.players.map((p) => {
+    const towns = [...p.towns].sort((a, b) => a.id - b.id).map((t) =>
+      `${t.id}:${t.n}:${t.w ?? ''}:${t.wq ?? ''}:${JSON.stringify(t.total)}:${JSON.stringify(t.sup)}:${JSON.stringify(t.it ?? {})}:${JSON.stringify(t.res ?? {})}:${JSON.stringify(t.spells ?? [])}`).join(',');
+    return `${p.playerId}:${p.playerName}:${p.mine ? 1 : 0}:${p.recvAt}:${towns}`;
+  }).join('|');
+}
+
 
 const PH = 56, TH = 56, OVERSCAN = 4, GAP = 8, HEAD = 52, ROW = 58, RES_H = 100, SPELL_BASE = 36, SPELL_LINE = 26;
 
@@ -72,6 +98,7 @@ export class TroopsScreen {
   private f: GgFilters = { q: '', player: null, unit: null };
   private openP = new Set<number>();
   private openT = new Set<string>();
+  private dataKey = '';
   private rows: Row[] = [];
   private shown: GgPlayerSnap[] = [];
   private raf = 0;
@@ -99,16 +126,31 @@ export class TroopsScreen {
     </div>`;
     const q = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
     this.el = { list: q('.trp-list'), spacer: q('.trp-spacer'), rows: q('.trp-rows'), empty: q('.trp-empty'), totals: q('.trp-totals'), pl: q('.trp-pl'), search: q('.trp-q'), units: q('.trp-units') };
+    const saved = parseOpenState(typeof localStorage !== 'undefined' ? localStorage.getItem(troopsOpenKey(o.scope ?? 'default')) : null);
+    this.openP = new Set(saved.players);
+    this.openT = new Set(saved.towns);
     this.bind();
     void loadOfficialIcons().then((c) => { if (c) { this.lastRange = ''; this.stripKey = ''; this.renderTotals(); this.renderRows(); } });
   }
 
   setData(d: TroopsView) {
-    this.data = d;
     this.serverNow = d.serverNow;
     this.recvAt = Date.now();
-    if (!this.openP.size && d.players.length && d.players.length <= 6) for (const p of d.players) this.openP.add(p.playerId);
+    const key = troopsViewKey(d);
+    this.data = d;
+    if (key === this.dataKey) { this.tickAges(); return; }
+    this.dataKey = key;
     this.recompute();
+  }
+  showLoading() {
+    this.el.empty.hidden = false;
+    this.el.empty.textContent = this.o.L('loading');
+  }
+  private persistOpen() {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      localStorage.setItem(troopsOpenKey(this.o.scope ?? 'default'), JSON.stringify({ players: [...this.openP], towns: [...this.openT] }));
+    } catch { /* quota / private mode */ }
   }
   destroy() { cancelAnimationFrame(this.raf); }
   markReceived() { this.recvAt = Date.now(); }
@@ -119,12 +161,12 @@ export class TroopsScreen {
     const d = this.data;
     if (!d) return;
     this.cols = this.colCount();
-    const ranked = [...d.players].sort((a, b) => Number(b.mine) - Number(a.mine) || a.playerName.localeCompare(b.playerName));
+    const ranked = [...d.players].sort(cmpPlayer);
     this.shown = filterSnaps(ranked, this.f);
     this.rows = [];
     for (const p of this.shown) {
       const open = this.openP.has(p.playerId);
-      const towns = open ? p.towns.map((t) => {
+      const towns = open ? [...p.towns].sort(cmpTown).map((t) => {
         const on = this.openT.has(`${p.playerId}:${t.id}`);
         return { t, open: on, h: townH(t, on) };
       }) : [];
@@ -261,12 +303,12 @@ export class TroopsScreen {
       if (t) {
         const id = t.dataset.tid!;
         if (this.openT.has(id)) this.openT.delete(id); else this.openT.add(id);
-        this.recompute(); return;
+        this.persistOpen(); this.recompute(); return;
       }
       if (p) {
         const id = Number(p.dataset.p);
         if (this.openP.has(id)) this.openP.delete(id); else this.openP.add(id);
-        this.recompute();
+        this.persistOpen(); this.recompute();
       }
     });
     new ResizeObserver(() => {

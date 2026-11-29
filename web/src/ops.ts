@@ -4,7 +4,7 @@
  */
 import { groupOps, opClashes, type OpStatus, type SyncOp } from '../../src/web/syncFeeds.js';
 import { injectSprite, loadOfficialIcons } from './icons.js';
-import { STALE_MS, ageText, fmtAt, fmtCd, tickCountdowns, unitsAny, type FeedView, type ScreenOpts } from './ui.js';
+import { STALE_MS, ageText, fmtAt, fmtCd, tickAges, tickCountdowns, unitsAny, type FeedView, type ScreenOpts } from './ui.js';
 
 type Op = SyncOp & { player: string; mine: boolean };
 
@@ -13,15 +13,18 @@ export class OpsScreen {
   private skew = 0;
   private player = '';
   private body: HTMLElement;
+  private renderKey = '';
   constructor(private el: HTMLElement, private o: ScreenOpts) {
     injectSprite();
     el.innerHTML = `<div class="sx"><div class="sx-head"><div><h2>🎯 ${o.esc(o.L('opsTitle'))}</h2><p class="muted small">${o.esc(o.L('opsHint'))}</p><p class="muted small" id="op-tz"></p></div>
       <div class="sx-tools"><select id="op-player"></select></div></div><div id="op-body"></div></div>`;
     this.body = el.querySelector('#op-body')!;
+    this.body.innerHTML = `<div class="sx-empty muted">${o.esc(o.L('loading'))}</div>`;
     el.querySelector<HTMLSelectElement>('#op-player')!.addEventListener('change', (e) => { this.player = (e.target as HTMLSelectElement).value; this.render(); });
     void loadOfficialIcons().then((ok) => { if (ok) this.render(); });
   }
   setData(d: FeedView<SyncOp>) { this.data = d; this.skew = d.serverNow - Date.now(); this.render(); }
+  showLoading() { this.body.innerHTML = `<div class="sx-empty muted">${this.o.esc(this.o.L('loading'))}</div>`; this.renderKey = ''; }
   private now() { return (Date.now() + this.skew) / 1000; }
   render() {
     const { L, esc, lang, units } = this.o;
@@ -29,11 +32,12 @@ export class OpsScreen {
     if (!d) return;
     const tz = d.planner?.timezone;
     this.el.querySelector('#op-tz')!.textContent = d.planner ? L('opsWindow', { n: d.planner.windowMin, tz: d.planner.timezone }) : '';
+    const players = [...d.players].sort((a, b) => a.playerName.localeCompare(b.playerName) || a.playerId - b.playerId);
     const sel = this.el.querySelector<HTMLSelectElement>('#op-player')!;
-    const opts = `<option value="">${esc(L('opsAllPlayers'))}</option>` + d.players.map((p) => `<option value="${p.playerId}"${String(p.playerId) === this.player ? ' selected' : ''}>${esc(p.playerName)} (${p.items.length})${d.serverNow - p.recvAt > STALE_MS ? ' · ' + esc(L('stale')) : ''}</option>`).join('');
+    const opts = `<option value="">${esc(L('opsAllPlayers'))}</option>` + players.map((p) => `<option value="${p.playerId}"${String(p.playerId) === this.player ? ' selected' : ''}>${esc(p.playerName)} (${p.items.length})${d.serverNow - p.recvAt > STALE_MS ? ' · ' + esc(L('stale')) : ''}</option>`).join('');
     if (sel.innerHTML !== opts) sel.innerHTML = opts;
-    if (!d.players.length) { this.body.innerHTML = `<div class="sx-empty">${esc(L('opsEmpty'))}</div>`; return; }
-    const all: Op[] = d.players.filter((p) => !this.player || String(p.playerId) === this.player).flatMap((p) => p.items.map((x) => ({ ...x, player: p.playerName, mine: p.mine })));
+    if (!d.players.length) { this.body.innerHTML = `<div class="sx-empty">${esc(L('opsEmpty'))}</div>`; this.renderKey = 'empty'; return; }
+    const all: Op[] = players.filter((p) => !this.player || String(p.playerId) === this.player).flatMap((p) => p.items.map((x) => ({ ...x, player: p.playerName, mine: p.mine })));
     const g = groupOps(all) as Record<OpStatus, Op[]>;
     const clashes = opClashes(all);
     const clashIds = new Set(clashes.flat());
@@ -54,10 +58,13 @@ export class OpsScreen {
     };
     const col = (s: OpStatus, k: 'opsScheduled' | 'opsSent' | 'opsFailed') => `<section class="sx-col s-${s}"><h3>${esc(L(k))} <span class="sx-count">${g[s].length}</span></h3>${g[s].length ? g[s].map(row).join('') : `<div class="muted small sx-none">${esc(L('opsNone'))}</div>`}</section>`;
     const warn = clashes.map(([a]) => { const x = all.find((o) => o.id === a)!; return `<div class="sx-warn">⚠️ ${esc(L('opsClash', { town: x.target_town_n }))}</div>`; }).join('');
-    const ages = d.players.filter((p) => !this.player || String(p.playerId) === this.player).map((p) => `<span class="sx-chip${d.serverNow - p.recvAt > STALE_MS ? ' stale' : ''}">${esc(p.playerName)} · ${esc(ageText(d.serverNow - p.recvAt, L))}</span>`).join('');
+    const ages = players.filter((p) => !this.player || String(p.playerId) === this.player).map((p) => `<span class="sx-chip${d.serverNow - p.recvAt > STALE_MS ? ' stale' : ''}">${esc(p.playerName)} · <span data-recv="${p.recvAt}">${esc(ageText(d.serverNow - p.recvAt, L))}</span></span>`).join('');
+    const key = `${this.player}|` + all.map((x) => x.id + ':' + x.status).join(',') + '|' + players.map((p) => `${p.playerId}:${p.recvAt}`).join(';');
+    if (key === this.renderKey) { tickCountdowns(this.body, nowS); tickAges(this.body, Date.now() + this.skew, L); return; }
+    this.renderKey = key;
     this.body.innerHTML = `${warn}<div class="sx-ages">${ages}</div><div class="sx-cols">${col('scheduled', 'opsScheduled')}${col('sent', 'opsSent')}${col('failed', 'opsFailed')}</div>`;
     tickCountdowns(this.body, nowS);
   }
-  tick() { if (this.data) tickCountdowns(this.body, this.now()); }
+  tick() { if (this.data) { tickCountdowns(this.body, this.now()); tickAges(this.body, Date.now() + this.skew, this.o.L); } }
   destroy() { this.el.innerHTML = ''; }
 }

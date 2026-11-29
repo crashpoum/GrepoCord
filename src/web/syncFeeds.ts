@@ -180,9 +180,9 @@ export function newAlerts(cmds: IncomingCmd[], already: Set<string>, nowSec: num
 export function groupOps(ops: SyncOp[]): Record<OpStatus, SyncOp[]> {
   const g: Record<OpStatus, SyncOp[]> = { scheduled: [], sent: [], failed: [] };
   for (const o of ops) g[o.status].push(o);
-  g.scheduled.sort((a, b) => a.send_at - b.send_at);
-  g.sent.sort((a, b) => (b.arrival ?? b.arrive_at ?? b.send_at) - (a.arrival ?? a.arrive_at ?? a.send_at));
-  g.failed.sort((a, b) => b.send_at - a.send_at);
+  g.scheduled.sort((a, b) => a.send_at - b.send_at || a.id.localeCompare(b.id));
+  g.sent.sort((a, b) => (b.arrival ?? b.arrive_at ?? b.send_at) - (a.arrival ?? a.arrive_at ?? a.send_at) || a.id.localeCompare(b.id));
+  g.failed.sort((a, b) => b.send_at - a.send_at || a.id.localeCompare(b.id));
   return g;
 }
 

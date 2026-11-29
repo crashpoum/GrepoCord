@@ -68,6 +68,16 @@ export function predHtml(p: Prediction | undefined, units: Record<string, string
   return `<div class="sx-pred">${parts.join('')}</div>`;
 }
 
+/** Refresh `[data-recv]` age labels (ms) without rebuilding the list. */
+export function tickAges(root: HTMLElement, serverNow: number, L: Lf, wrap?: (t: string) => string) {
+  root.querySelectorAll<HTMLElement>('[data-recv]').forEach((e) => {
+    const recv = Number(e.dataset.recv);
+    if (!Number.isFinite(recv)) return;
+    const t = ageText(serverNow - recv, L);
+    e.textContent = wrap ? wrap(t) : t;
+  });
+}
+
 /** Update every `[data-end]` countdown inside `root` (one 1 s timer for the whole screen). */
 export function tickCountdowns(root: HTMLElement, nowSec: number) {
   root.querySelectorAll<HTMLElement>('[data-end]').forEach((e) => {

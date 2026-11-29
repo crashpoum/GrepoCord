@@ -110,6 +110,9 @@ let mapView: MapView | null = null;
 let drawLayer: DrawLayer | null = null;
 let pinLayer: PinLayer | null = null;
 let lastLive: LiveView | null = null;
+let lastTroops: TroopsView | null = null;
+let lastIncoming: FeedView<IncomingCmd> | null = null;
+let lastOps: FeedView<SyncOp> | null = null;
 let liveFilter: 'all' | 'in' | 'out' = 'all';
 let feedAt = 0;
 
@@ -232,14 +235,17 @@ async function pollTroops() {
   if (tab !== 'troops' || !troopsScreen) return;
   try {
     const d = await api<TroopsView>('/api/gg/troops');
-    troopsScreen.markReceived(); troopsScreen.setData(d);
-  } catch (e) { fail(e); }
+    lastTroops = d;
+    if (tab === 'troops' && troopsScreen) { troopsScreen.markReceived(); troopsScreen.setData(d); }
+  } catch (e) { if (e instanceof AuthError || !lastTroops) fail(e); }
 }
 async function startTroops() {
   const v = document.getElementById('view')!;
   v.style.overflow = 'hidden';
-  troopsScreen = new TroopsScreen(v, { L, esc, lang, units: me.units });
+  troopsScreen = new TroopsScreen(v, { L, esc, lang, units: me.units, scope: `${me.guildId}:${me.world ?? ''}` });
   (window as unknown as { __gcTroops?: TroopsScreen }).__gcTroops = troopsScreen;
+  if (lastTroops) troopsScreen.setData(lastTroops);
+  else troopsScreen.showLoading();
   await pollTroops();
 }
 
@@ -251,9 +257,17 @@ let miniScreen: MiniScreen | null = null;
 async function pollFeed() {
   if ((tab !== 'alerts' && tab !== 'ops') || !feedScreen) return;
   try {
-    if (feedScreen instanceof AlertsScreen) feedScreen.setData(await api<FeedView<IncomingCmd>>('/api/sync/incoming'));
-    else feedScreen.setData(await api<FeedView<SyncOp>>('/api/sync/ops'));
-  } catch (e) { fail(e); }
+    if (tab === 'alerts') {
+      lastIncoming = await api<FeedView<IncomingCmd>>('/api/sync/incoming');
+      if (tab === 'alerts' && feedScreen instanceof AlertsScreen) feedScreen.setData(lastIncoming);
+    } else {
+      lastOps = await api<FeedView<SyncOp>>('/api/sync/ops');
+      if (tab === 'ops' && feedScreen instanceof OpsScreen) feedScreen.setData(lastOps);
+    }
+  } catch (e) {
+    const had = tab === 'alerts' ? lastIncoming : lastOps;
+    if (e instanceof AuthError || !had) fail(e);
+  }
 }
 async function startFeed(t: 'alerts' | 'ops') {
   const v = document.getElementById('view')!;
@@ -261,6 +275,11 @@ async function startFeed(t: 'alerts' | 'ops') {
   const o = { L, esc, lang, units: me.units };
   feedScreen = t === 'alerts' ? new AlertsScreen(v, o) : new OpsScreen(v, o);
   (window as unknown as { __gcFeed?: unknown }).__gcFeed = feedScreen;
+  if (t === 'alerts' && feedScreen instanceof AlertsScreen) {
+    if (lastIncoming) feedScreen.setData(lastIncoming); else feedScreen.showLoading();
+  } else if (feedScreen instanceof OpsScreen) {
+    if (lastOps) feedScreen.setData(lastOps); else feedScreen.showLoading();
+  }
   await pollFeed();
 }
 function startHelp() {
