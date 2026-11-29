@@ -1,5 +1,5 @@
 /**
- * /live: a dense, GrepoData-style command overview (own design and code, MIT). Performance:
+ * /live: a dense, GrepoData-style command overview (own design and code, PolyForm Noncommercial). Performance:
  * - the list is virtualized (only the rows in view, plus a small overscan, are in the DOM);
  * - filtering/grouping runs only when data or filters change; scrolling re-renders at most once per animation frame;
  * - countdowns, the clock and "updated Xs ago" are refreshed by ONE 1-second timer (tick()), touching only visible rows.

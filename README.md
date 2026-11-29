@@ -3,7 +3,7 @@
 _Formerly GrepoDiscord. Upgrading an existing install? See [Upgrading](#upgrading)._
 
 A Grepolis Discord bot for a private alliance server, built so it can go public later (every setting is per server).
-MIT licensed. TypeScript, discord.js v14, SQLite via Node's built-in `node:sqlite`, Docker Compose.
+Free for noncommercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE): you may use, change and share it, but not sell it or use it commercially. TypeScript, discord.js v14, SQLite via Node's built-in `node:sqlite`, Docker Compose.
 
 ## What it does
 
@@ -74,7 +74,7 @@ Intel comes from your **GrepoData account** (the one you use on grepodata.com wi
 - **Refresh:** `/live` (private reply) has a Refresh button, the web app a 🔄 button; both refresh GrepoData once per server at most every 10 s.
 - **Chat trackers (admin panel):** a live board embed that edits itself every minute (passive read of the shared cache, at most one GrepoData poll per minute when nobody watches the web app), a conquest/revolt tracker kept in **one** auto-editing message, and a ghost-town watcher near our towns.
 - **Admin panel (`/admin`):** private page for bot admins. Admins are named Discord users that **only the owner** (`OWNER_USER_ID`) can add or remove; every action is checked server-side and written to an audit log. Settings: alert pings, who sees Troops/Alerts/Ops (all / roles / admins) and timed or permanent access grants for a member or role (auto-expiring, revocable early), manual ours/pacts/enemies and map colours, live polling speed and GrepoData teams, drawing moderation (clear all, default expiry, who can draw), sync control (who shares, last update, delete data, revoke key), trackers and channels, server language, status/health with a restart-polling button, announcements (now or scheduled), expiring read-only guest links (live + map only), ops planner defaults (landing window, timezone), linking (pending `/iam` requests, nickname suggestions with bulk confirm, direct assign, what unconfirmed members may see) and backup/restore (restore is owner-only; sync keys are never exported).
-- **Icons**: the official Grepolis unit, myth, ship, hero and command-type icons are loaded **at runtime** from InnoGames' public CDN (`GREPOLIS_CDN`). The bot fetches a fixed whitelist once, re-packs it in memory into two sprites (units ≈55 KB JPEG, command types ≈15 KB PNG) and serves them at `/gpcdn/*` with a week-long browser cache. No InnoGames art is in this repo. If the CDN is unreachable, GrepoCord's own inline SVG icons (MIT) are used instead.
+- **Icons**: the official Grepolis unit, myth, ship, hero and command-type icons are loaded **at runtime** from InnoGames' public CDN (`GREPOLIS_CDN`). The bot fetches a fixed whitelist once, re-packs it in memory into two sprites (units ≈55 KB JPEG, command types ≈15 KB PNG) and serves them at `/gpcdn/*` with a week-long browser cache. No InnoGames art is in this repo. If the CDN is unreachable, GrepoCord's own inline SVG icons (same license as the repo) are used instead.
 - Full step-by-step guide for the Discord portal and Cloudflare: **[SETUP-ACTIVITY.md](SETUP-ACTIVITY.md)**.
 
 ## AI features (Gemini, free tier only)

@@ -1,5 +1,5 @@
 /**
- * GrepoCord's own icon set: a tiny inline SVG sprite drawn for this project (MIT, like the repo). No InnoGames or
+ * GrepoCord's own icon set: a tiny inline SVG sprite drawn for this project (PolyForm Noncommercial, like the repo). No InnoGames or
  * GrepoData art is bundled or hot-linked. Every Grepolis unit id maps to a category (land, naval, mythical, hero) and a
  * glyph or a two-letter code on the category colour, so any unit (including new heroes) still gets an icon.
  */

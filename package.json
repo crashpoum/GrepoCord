@@ -18,7 +18,7 @@
     "build:web": "node scripts/build-web.mjs",
     "smoke:web": "tsx scripts/smoke-web.ts"
   },
-  "license": "MIT",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
   "dependencies": {
     "canvas": "^3.2.3",
