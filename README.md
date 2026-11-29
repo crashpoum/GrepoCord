@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.png" alt="GrepoCord logo" width="160"></p>
+
 # GrepoCord
 
 _Formerly GrepoDiscord. Upgrading an existing install? See [Upgrading](#upgrading)._
