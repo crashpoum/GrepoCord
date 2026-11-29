@@ -77,3 +77,30 @@ export function describeCommand(c: CmdFields, nowSec: number): CmdInfo {
 
 /** Kinds that threaten the target town (red row style when it is ours). */
 export const HOSTILE: ReadonlySet<CmdKind> = new Set(['attack', 'conquest', 'siege', 'revolt', 'spy', 'farm']);
+
+/** Seconds after arrival to keep a command in the live view (a brief "landed" window, then it vanishes). */
+export const ARRIVAL_GRACE_SEC = 8;
+
+/** A planned command whose departure time has already passed (GrepoData hides these). */
+export function commandHasDeparted(c: CmdFields, nowSec: number): boolean {
+  return !!c.planned && c.started !== null && c.started > 0 && c.started <= nowSec;
+}
+
+/**
+ * Still in the live view: not a departed planned send, and arrival is in the future or within the short grace window.
+ * Callers should use the viewer's clock so arrived moves leave even when the last poll payload is unchanged.
+ */
+export function commandIsVisible(c: CmdFields, nowSec: number, grace = ARRIVAL_GRACE_SEC): boolean {
+  if (commandHasDeparted(c, nowSec)) return false;
+  return c.arrival + grace >= nowSec;
+}
+
+/** Arrival has been reached, but the command is still inside the grace window. */
+export function commandIsLanded(c: CmdFields, nowSec: number, grace = ARRIVAL_GRACE_SEC): boolean {
+  if (commandHasDeparted(c, nowSec)) return false;
+  return c.arrival <= nowSec && c.arrival + grace >= nowSec;
+}
+
+export function visibleCommands<T extends CmdFields>(cmds: readonly T[], nowSec: number, grace = ARRIVAL_GRACE_SEC): T[] {
+  return cmds.filter((c) => commandIsVisible(c, nowSec, grace));
+}

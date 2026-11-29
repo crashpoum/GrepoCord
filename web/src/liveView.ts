@@ -7,7 +7,7 @@
 import type { LiveCommand, LiveView } from '../../src/web/types.js';
 import type { WebKey, WebLang } from '../../src/web/strings.js';
 import { injectSprite, loadOfficialIcons, playerIcon, typeIcon, unitDef, unitIcon, UNIT_ORDER, type CmdKind } from './icons.js';
-import { describeCommand, HOSTILE, type CmdInfo } from '../../src/web/cmdKind.js';
+import { commandIsVisible, describeCommand, HOSTILE, type CmdInfo, visibleCommands } from '../../src/web/cmdKind.js';
 import { activeView, closeView, createView, DEFAULT_ID, emptyFilters, loadViews, renameView, saveViews, selectView, storageKey, updateActive, type Group, type Sel, type ViewFilters, type ViewState } from './views.js';
 
 interface Opts { L: (k: WebKey, v?: Record<string, string | number>) => string; esc: (s: unknown) => string; lang: WebLang; units: Record<string, string>; user: string | null; world?: string | null; storage?: Pick<Storage, 'getItem' | 'setItem'> | null }
@@ -119,6 +119,8 @@ export class LiveScreen {
   private targetQ = '';
   private rows: Row[] = [];
   private filtered: LiveCommand[] = [];
+  /** Commands still in the live window (client clock + short grace). */
+  private active: LiveCommand[] = [];
   private selected: string | null = null;
   private sideOpen = false;
   private settingsOpen = false;
@@ -256,7 +258,9 @@ export class LiveScreen {
     const d = this.data;
     if (!d) return;
     const { L, esc } = this.o;
-    this.filtered = filterCommands(d.commands, this.f);
+    const nowS = Date.now() / 1000;
+    this.active = visibleCommands(d.commands, nowS);
+    this.filtered = filterCommands(this.active, this.f);
     this.rows = groupRows(this.filtered, this.group);
     this.el.spacer.style.height = `${this.rows.length * ROW}px`;
     this.el.empty.hidden = this.rows.length > 0;
@@ -289,7 +293,7 @@ export class LiveScreen {
   private renderStrip() {
     const { L, esc } = this.o;
     const all = new Set<string>();
-    for (const c of this.data!.commands) for (const [u] of c.units) all.add(u);
+    for (const c of this.active) for (const [u] of c.units) all.add(u);
     for (const u of this.f.units) all.add(u);
     const { units: tot, unknown } = totalUnits(this.filtered);
     const key = `${[...all].sort().join(',')}|${[...tot].join(',')}|${unknown}|${this.f.units.join(',')}`;
@@ -305,7 +309,7 @@ export class LiveScreen {
   }
   private renderSide() {
     const { L, esc } = this.o;
-    const all = targetCards(this.data!.commands, this.incomingOnly);
+    const all = targetCards(this.active, this.incomingOnly);
     const q = this.targetQ.trim().toLowerCase();
     const cards = (q ? all.filter((c) => `${c.town} ${c.player} ${c.alliance}`.toLowerCase().includes(q)) : all).slice(0, 150);
     this.el.badge.textContent = String(all.length);
@@ -369,7 +373,7 @@ export class LiveScreen {
     }
     this.el.rows.innerHTML = out.join('');
     // Cached rows carry the countdown from when they were built: refresh just the visible cells.
-    this.el.rows.querySelectorAll<HTMLElement>('[data-arr]').forEach((el) => { el.textContent = fmtCountdown(Number(el.dataset.arr) - nowS); });
+    this.paintCountdowns(this.el.rows, nowS);
     this.renderMs = performance.now() - t0;
   }
   /** Row HTML keyed by command object (a fresh poll brings new objects, so the WeakMap drops the old ones). */
@@ -396,7 +400,23 @@ export class LiveScreen {
       this.el.liveflag.textContent = st.state === 'ok' && !stale ? L('live') : L('paused');
     }
     const nowS = nowMs / 1000;
-    this.root.querySelectorAll<HTMLElement>('[data-arr]').forEach((el) => { el.textContent = fmtCountdown(Number(el.dataset.arr) - nowS); });
+    // Drop arrived commands on the client clock even when the last poll payload is unchanged.
+    if (d && this.needsPrune(nowS)) { this.recompute(); return; }
+    this.paintCountdowns(this.root, nowS);
+  }
+  private paintCountdowns(root: ParentNode, nowS: number) {
+    const landed = this.o.L('landed');
+    root.querySelectorAll<HTMLElement>('[data-arr]').forEach((el) => {
+      const left = Number(el.dataset.arr) - nowS;
+      if (left <= 0) { el.textContent = landed; el.classList.add('landed'); }
+      else { el.textContent = fmtCountdown(left); el.classList.remove('landed'); }
+    });
+  }
+  private needsPrune(nowS: number): boolean {
+    const d = this.data;
+    if (!d) return false;
+    if (this.active.length !== visibleCommands(d.commands, nowS).length) return true;
+    return this.active.some((c) => !commandIsVisible(c, nowS));
   }
   private recvAt = Date.now();
   markReceived() { this.recvAt = Date.now(); }

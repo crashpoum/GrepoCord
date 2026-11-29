@@ -13,6 +13,7 @@ import { t, type Lang } from '../i18n.js';
 import type { Ctx } from '../services.js';
 import type { WorldSnapshot } from '../data/snapshot.js';
 import type { LiveCommand, LiveView } from '../web/types.js';
+import { visibleCommands } from '../web/cmdKind.js';
 import type { AdminSettings } from '../admin/settings.js';
 import type { IncomingCmd } from '../web/syncFeeds.js';
 
@@ -39,8 +40,9 @@ const typeIcon = (c: LiveCommand) => (/revolt/i.test(c.type + c.strat) ? '🔥' 
 
 /** Live board embed (pure, for tests): counts + the next incoming hostile arrivals. */
 export function liveBoardPayload(v: LiveView, lang: Lang, nowSec: number, link: string | null): DiscordPayload {
-  const inc = v.commands.filter((c) => c.side === 'in' && !c.deleted && !c.ret);
-  const out = v.commands.filter((c) => c.side === 'out' && !c.deleted && !c.ret);
+  const cmds = visibleCommands(v.commands, nowSec);
+  const inc = cmds.filter((c) => c.side === 'in' && !c.deleted && !c.ret);
+  const out = cmds.filter((c) => c.side === 'out' && !c.deleted && !c.ret);
   const hostile = inc.filter((c) => HOSTILE.test(c.type) && c.arrival > nowSec).sort((a, b) => a.arrival - b.arrival);
   const lines = hostile.slice(0, 10).map((c) => `${typeIcon(c)} **${c.trg.town}** (${c.trg.player}) ← ${c.src.player || '?'}${c.src.alliance ? ` [${c.src.alliance}]` : ''} · <t:${c.arrival}:T> <t:${c.arrival}:R>`);
   const status = v.error ? `⚠️ ${v.error}` : v.updatedAt ? t(lang, 'board.updated', { t: `<t:${Math.floor(v.updatedAt / 1000)}:R>` }) : t(lang, 'board.warming');

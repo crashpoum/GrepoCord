@@ -3,7 +3,7 @@
  * Reuses the /api/live data the full view gets; nothing extra is polled.
  */
 import type { LiveCommand, LiveView } from '../../src/web/types.js';
-import { HOSTILE } from '../../src/web/cmdKind.js';
+import { commandIsVisible, HOSTILE } from '../../src/web/cmdKind.js';
 import { infoOf } from './liveView.js';
 import { injectSprite, loadOfficialIcons, typeIcon } from './icons.js';
 import { ageText, fmtAt, fmtCd, tickCountdowns, type ScreenOpts } from './ui.js';
@@ -31,7 +31,7 @@ export class MiniScreen {
     const v = this.data;
     if (!v) return;
     const nowS = this.now();
-    const live = v.commands.filter((c) => !c.deleted && !c.ret && c.arrival > nowS).sort((a, b) => a.arrival - b.arrival);
+    const live = v.commands.filter((c) => !c.deleted && !c.ret && commandIsVisible(c, nowS) && c.arrival > nowS).sort((a, b) => a.arrival - b.arrival);
     const inc = live.filter((c) => c.side === 'in' && HOSTILE.has(infoOf(c, nowS).kind)).slice(0, MAX);
     const out = live.filter((c) => c.side === 'out').slice(0, MAX);
     const row = (c: LiveCommand, incoming: boolean) => {
@@ -49,9 +49,14 @@ export class MiniScreen {
   }
   tick() {
     if (!this.data) return;
-    tickCountdowns(this.body, this.now());
-    const v = this.data;
-    if (v.updatedAt) this.el.querySelector('#mn-age')!.textContent = this.o.L('updatedAgo', { t: ageText(Date.now() + this.skew - v.updatedAt, this.o.L) });
+    const nowS = this.now();
+    const ended = [...this.body.querySelectorAll<HTMLElement>('[data-end]')].some((e) => Number(e.dataset.end) <= nowS);
+    if (ended || this.data.commands.some((c) => !commandIsVisible(c, nowS) && commandIsVisible(c, nowS - 2))) {
+      this.render();
+      return;
+    }
+    tickCountdowns(this.body, nowS);
+    if (this.data.updatedAt) this.el.querySelector('#mn-age')!.textContent = this.o.L('updatedAgo', { t: ageText(Date.now() + this.skew - this.data.updatedAt, this.o.L) });
   }
   destroy() { this.el.innerHTML = ''; }
 }

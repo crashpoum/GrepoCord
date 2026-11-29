@@ -3,6 +3,7 @@
  * and the archived end-of-op summary. Display only — nothing is posted to Discord.
  */
 import { fmtAt, fmtCd, type ScreenOpts } from './ui.js';
+import { ARRIVAL_GRACE_SEC } from '../../src/web/cmdKind.js';
 import type { WebKey } from '../../src/web/strings.js';
 
 export interface TeamPerson { userId: string; name: string; playerId: number | null; playerName: string }
@@ -103,6 +104,10 @@ export class TeamsScreen {
       e.classList.toggle('soon', left > 0 && left < 300);
       e.classList.toggle('past', left <= 0);
     });
+    this.el.querySelectorAll<HTMLElement>('li[data-src="live"]').forEach((li) => {
+      const at = Number(li.querySelector<HTMLElement>('[data-end]')?.dataset.end);
+      if (Number.isFinite(at) && at + ARRIVAL_GRACE_SEC < now) li.hidden = true;
+    });
   }
 
   private render() {
@@ -188,12 +193,13 @@ export class TeamsScreen {
         <select id="tm-role">${['clear', 'take', 'support', 'fake'].map((r) => `<option value="${r}">${esc(L(ROLE_KEY[r]))}</option>`).join('')}</select>
         <button class="btn small" data-a="pick">${esc(L('teamPickTown'))}</button>
         <ul class="tm-sugg" id="tm-sugg" hidden></ul></div>` : '';
-    const timeline = t.timeline.length
-      ? `<ol class="tm-tl">${t.timeline.map((i) => {
+    const timelineItems = t.timeline.filter((i) => i.source !== 'live' || i.at + ARRIVAL_GRACE_SEC >= this.now());
+    const timeline = timelineItems.length
+      ? `<ol class="tm-tl">${timelineItems.map((i) => {
           const leftI = i.at - this.now();
           const cd = leftI >= 0 ? L('teamEta', { t: fmtCd(leftI) }) : L('teamAgo', { t: fmtCd(-leftI) });
           const st = i.status ? ` · ${esc(i.status)}` : '';
-          return `<li><span class="tm-dot tm-dot-${esc(i.kind)}"></span><span data-end="${i.at}">${esc(cd)}</span>
+          return `<li data-src="${esc(i.source)}"><span class="tm-dot tm-dot-${esc(i.kind)}"></span><span data-end="${i.at}">${esc(cd)}</span>
             <span>${esc(i.label)}</span><span class="muted small">${esc(i.kind)}${st} · ${esc(fmtAt(i.at, lang, tz, this.now()))}</span></li>`;
         }).join('')}</ol>`
       : `<p class="muted">${esc(L('teamNone'))}</p>`;
@@ -216,13 +222,14 @@ export class TeamsScreen {
       const m = t.members.find((mm) => mm.userId === id) || list.people.find((p) => p.userId === id);
       return m ? ( 'userName' in m ? (m as TeamMember).userName : (m as TeamPerson).name ) : id;
     }).join(', ');
-    const board = x.landings.length
-      ? `<ol class="tm-board">${x.landings.map((l) => {
+    const boardLandings = x.landings.filter((l) => l.source !== 'live' || l.at + ARRIVAL_GRACE_SEC >= this.now());
+    const board = boardLandings.length
+      ? `<ol class="tm-board">${boardLandings.map((l) => {
           const cf = x.conflicts.filter((c) => c.a === l.id || c.b === l.id);
           const flag = cf.length ? ` <em class="tm-cf">${esc(cf.map((c) => L(CF_KEY[c.kind] ?? 'teamAlertConflict')).join(' · '))}</em>` : '';
           const leftI = l.at - this.now();
           const cd = leftI >= 0 ? L('teamEta', { t: fmtCd(leftI) }) : L('teamAgo', { t: fmtCd(-leftI) });
-          return `<li class="${cf.length ? 'bad' : ''}"><span data-end="${l.at}">${esc(cd)}</span> ${esc(l.label || l.kind)} <span class="muted small">${esc(fmtAt(l.at, lang, tz, this.now()))}</span>${flag}</li>`;
+          return `<li class="${cf.length ? 'bad' : ''}" data-src="${esc(l.source)}"><span data-end="${l.at}">${esc(cd)}</span> ${esc(l.label || l.kind)} <span class="muted small">${esc(fmtAt(l.at, lang, tz, this.now()))}</span>${flag}</li>`;
         }).join('')}</ol>`
       : `<p class="muted small">${esc(L('teamNone'))}</p>`;
     const assign = t.canEdit ? `<div class="tm-assign" data-tid="${x.id}"><span class="muted small">${esc(L('teamAssignees'))}</span>${t.members.map((m) => {

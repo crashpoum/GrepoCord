@@ -422,7 +422,7 @@ async function boot() {
     loop();
     document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (tab === 'live' || tab === 'mini') void pollLive(); if (tab === 'troops') void pollTroops(); if (tab === 'alerts' || tab === 'ops') void pollFeed(); if (tab === 'teams') void pollTeams(); });
     // ONE 1 s timer for every countdown/clock on screen.
-    tickTimer = window.setInterval(() => { if (document.hidden) return; liveScreen?.tick(); troopsScreen?.tick(); feedScreen?.tick(); miniScreen?.tick(); if (tab === 'map') { drawLayer?.maybePoll(); pinLayer?.maybePoll(); } }, 1000);
+    tickTimer = window.setInterval(() => { if (document.hidden) return; liveScreen?.tick(); troopsScreen?.tick(); feedScreen?.tick(); miniScreen?.tick(); if (tab === 'map') { mapView?.pruneArrived(); drawLayer?.maybePoll(); pinLayer?.maybePoll(); } }, 1000);
     window.addEventListener('beforeunload', () => { clearTimeout(liveTimer); clearInterval(tickTimer); });
   } catch (e) { fail(e); }
 }

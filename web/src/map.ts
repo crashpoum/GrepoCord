@@ -6,6 +6,7 @@
  * when something changed (one requestAnimationFrame, nothing while the tab is hidden).
  */
 import type { LiveCommand, MapPayload } from '../../src/web/types.js';
+import { commandIsVisible } from '../../src/web/cmdKind.js';
 import type { WebKey, WebLang } from '../../src/web/strings.js';
 import type { TownPanel } from '../../src/web/townPanel.js';
 import { fmtAt, typeChip, unitsAny } from './ui.js';
@@ -154,11 +155,25 @@ export class MapView {
   private feat(k: keyof MapFeatures): boolean { return this.o.features?.[k] !== false; }
   setCommands(c: LiveCommand[]) {
     this.commands = c;
+    this.syncLiveTargets();
+    this.draw();
+  }
+  /** Drop arrived moves on the client clock so arrows do not linger until the next poll. */
+  pruneArrived(nowS = Date.now() / 1000): boolean {
+    if (!this.commands.some((c) => !commandIsVisible(c, nowS))) return false;
+    this.syncLiveTargets();
+    this.heatCache.key = '';
+    this.draw();
+    return true;
+  }
+  private liveCommands(nowS = Date.now() / 1000): LiveCommand[] {
+    return this.commands.filter((c) => commandIsVisible(c, nowS));
+  }
+  private syncLiveTargets(nowS = Date.now() / 1000) {
     this.targets.clear();
-    for (const x of c) if (x.trg.townId && x.side === 'in') this.targets.set(x.trg.townId, (this.targets.get(x.trg.townId) ?? 0) + 1);
+    for (const x of this.liveCommands(nowS)) if (x.trg.townId && x.side === 'in') this.targets.set(x.trg.townId, (this.targets.get(x.trg.townId) ?? 0) + 1);
     const sig = [...this.targets].map(([k, v]) => `${k}:${v}`).join(',');
     if (sig !== this.targetsSig) { this.targetsSig = sig; this.sideKey = ''; }
-    this.draw();
   }
   /** Paint timings (ms) of the last frames, for the perf report. */
   perfStats() { const a = [...this.perf].sort((x, y) => x - y); return { frames: a.length, median: a[a.length >> 1] ?? 0, p95: a[Math.floor(a.length * 0.95)] ?? 0, max: a[a.length - 1] ?? 0, tiles: this.tiles.size, islands: this.isl?.n ?? 0, towns: this.towns.length }; }
@@ -379,7 +394,7 @@ export class MapView {
     if (this.showCmds) {
       const nowS = Date.now() / 1000;
       const seenPair = new Map<string, number>();
-      for (const cmd of this.commands) {
+      for (const cmd of this.liveCommands(nowS)) {
         const a = cmd.src.townId ? this.townById.get(cmd.src.townId) : undefined, b = cmd.trg.townId ? this.townById.get(cmd.trg.townId) : undefined;
         if (!a || !b || a.id === b.id) continue;
         const [x1, y1] = this.toScreen(a.x, a.y), [x2, y2] = this.toScreen(b.x, b.y);

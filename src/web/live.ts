@@ -11,7 +11,7 @@ import { classifyError, logError } from '../bot/errors.js';
 import { t, type Lang, type StringKey } from '../i18n.js';
 import { config } from '../config.js';
 import { log } from '../log.js';
-import { describeCommand } from './cmdKind.js';
+import { ARRIVAL_GRACE_SEC, commandHasDeparted, commandIsVisible, describeCommand } from './cmdKind.js';
 
 export type { LiveEnd, LiveCommand, LiveIntel, LiveTeam, LiveView } from './types.js';
 import type { LiveCommand, LiveEnd, LiveIntel, LiveProblem, LiveTeam, LiveView } from './types.js';
@@ -96,7 +96,7 @@ export function toLiveCommand(c: GdSharedCommand, ours: Set<number>): LiveComman
 export type DropReason = 'deleted' | 'arrived' | 'departed';
 /**
  * Everything GrepoData would show, soonest first (by countdown: an arising revolt counts down to its phase 2 start).
- * Exactly GrepoData's own rules: only hard-deleted commands, commands that already arrived (60 s grace) and planned
+ * Hard-deleted commands, commands that already arrived (short grace, then they leave the live view) and planned
  * commands whose departure passed are left out. No side, type or direction filtering here: that is the viewer's own
  * view filters. (`cancel_human` is "cancelable until" / planned departure / revolt phase 2, never a cancellation.)
  */
@@ -113,8 +113,11 @@ export function selectCommands(all: Iterable<GdSharedCommand>, ours: Set<number>
     fetched++;
     if (raw.delete_status === 'hard') { dropped.deleted++; continue; }
     const c = toLiveCommand(raw, ours);
-    if (!(c.arrival >= nowSec - 60)) { dropped.arrived++; continue; }
-    if (c.planned && c.started !== null && c.started > 0 && c.started <= nowSec) { dropped.departed++; continue; }
+    if (!commandIsVisible(c, nowSec)) {
+      if (commandHasDeparted(c, nowSec)) dropped.departed++;
+      else dropped.arrived++;
+      continue;
+    }
     const dk = raw.cmd_id ? `${raw.cmd_id}|${c.arrival}` : c.id; // GrepoData ids include the team: the same command shared in two of our teams
     if (seen.has(dk)) continue;
     seen.add(dk);
@@ -309,7 +312,7 @@ export class LiveHub {
       if (v.success_code === 8010) continue;
       const m = full ? new Map<string, GdSharedCommand>() : s.cmds.get(team.key) ?? new Map<string, GdSharedCommand>();
       for (const c of v.items ?? []) if (c && (c.es_id || c.cmd_id)) m.set(String(c.es_id || `${c.cmd_id}:${c.arrival_at}`), c);
-      const cutoff = Math.floor(now / 1000) - 300;
+      const cutoff = Math.floor(now / 1000) - ARRIVAL_GRACE_SEC;
       for (const [id, c] of m) if (Number(c.arrival_at) < cutoff || c.delete_status === 'hard') m.delete(id);
       s.cmds.set(team.key, m);
     }

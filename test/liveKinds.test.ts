@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { activeCommands, selectCommands } from '../src/web/live.js';
-import { describeCommand, GP_CMD_ICONS } from '../src/web/cmdKind.js';
+import { ARRIVAL_GRACE_SEC, commandIsLanded, commandIsVisible, describeCommand, GP_CMD_ICONS, visibleCommands } from '../src/web/cmdKind.js';
 import { filterCommands, infoOf, totalUnits } from '../web/src/liveView.js';
 import { emptyFilters } from '../web/src/views.js';
 import type { GdSharedCommand } from '../src/data/grepodata.js';
@@ -110,5 +110,42 @@ describe('Total units bar', () => {
     expect(Object.fromEntries(totalUnits(noSupport).units)).toEqual({ sword: 100, bireme: 5 });
     const onlyBireme = filterCommands(cmds, { ...emptyFilters(), units: ['bireme'] });
     expect(Object.fromEntries(totalUnits(onlyBireme).units)).toEqual({ sword: 100, bireme: 5 });
+  });
+});
+
+describe('arrived commands leave the live view after a short grace', () => {
+  const fields = (over: Partial<{ arrival: number; planned: boolean; started: number | null }> = {}) =>
+    ({ type: 'attack_land', sub: 'default', ret: false, planned: false, started: NOW - 100, arrival: NOW + 60, ...over });
+
+  it('stays visible at and just after arrival, then drops once the grace window ends', () => {
+    expect(commandIsVisible(fields({ arrival: NOW + 1 }), NOW)).toBe(true);
+    expect(commandIsVisible(fields({ arrival: NOW }), NOW)).toBe(true);
+    expect(commandIsLanded(fields({ arrival: NOW }), NOW)).toBe(true);
+    expect(commandIsVisible(fields({ arrival: NOW - (ARRIVAL_GRACE_SEC - 1) }), NOW)).toBe(true);
+    expect(commandIsLanded(fields({ arrival: NOW - (ARRIVAL_GRACE_SEC - 1) }), NOW)).toBe(true);
+    expect(commandIsVisible(fields({ arrival: NOW - ARRIVAL_GRACE_SEC }), NOW)).toBe(true);
+    expect(commandIsVisible(fields({ arrival: NOW - (ARRIVAL_GRACE_SEC + 1) }), NOW)).toBe(false);
+    expect(commandIsLanded(fields({ arrival: NOW - (ARRIVAL_GRACE_SEC + 1) }), NOW)).toBe(false);
+  });
+
+  it('drops a planned command whose departure already passed, without a landed window', () => {
+    const gone = fields({ planned: true, started: NOW - 1, arrival: NOW + 600 });
+    expect(commandIsVisible(gone, NOW)).toBe(false);
+    expect(commandIsLanded(gone, NOW)).toBe(false);
+  });
+
+  it('prunes the live command list by the caller clock even if the payload was not refreshed', () => {
+    const a = fields({ arrival: NOW + 30 });
+    const b = fields({ arrival: NOW - 20 });
+    expect(visibleCommands([a, b], NOW)).toEqual([a]);
+  });
+
+  it('selectCommands uses the same short grace and counts late arrivals as dropped', () => {
+    const still = gd('grace', { arrival_at: NOW - (ARRIVAL_GRACE_SEC - 1) });
+    const late = gd('late', { arrival_at: NOW - 20 });
+    const r = selectCommands([still, late], OURS, NOW);
+    expect(r.commands.some((c) => c.id.includes('grace'))).toBe(true);
+    expect(r.commands.some((c) => c.id.includes('late'))).toBe(false);
+    expect(r.dropped.arrived).toBe(1);
   });
 });

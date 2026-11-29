@@ -600,3 +600,5 @@ h3 .sx-count { margin-left:6px; }
   .tm-list { width:auto; flex:none; border-right:0; border-bottom:1px solid #cbb896; max-height:30vh; }
   .tm-region { grid-template-columns:1fr 1fr; }
 }
+
+.gr .cd.landed, .tcard .landed, [data-arr].landed { color:#7a5a20; font-weight:700; }

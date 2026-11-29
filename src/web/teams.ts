@@ -8,6 +8,7 @@ import { DEFAULT_SETTINGS } from '../admin/settings.js';
 import type { WorldSnapshot } from '../data/snapshot.js';
 import type { LiveCommand } from './types.js';
 import type { IncomingCmd, SyncOp } from './syncFeeds.js';
+import { commandIsVisible } from './cmdKind.js';
 import {
   TEAM_LIMITS, TARGET_ROLES, buildSummary, canCreateTeam, canManageTeam, canViewTeam,
   detectConflicts, inRegion, isTargetRole, landingKindFromLive, landingKindFromOp,
@@ -551,7 +552,9 @@ export class TeamsService {
       return !!t && inRegion(t.islandX, t.islandY, region);
     };
     const out: Landing[] = [];
+    const nowSec = this.nowSec();
     for (const c of commands) {
+      if (!commandIsVisible(c, nowSec)) continue;
       const srcOurs = !!(c.src.playerId && memberPlayers.has(c.src.playerId));
       const trgOurs = townInScope(c.trg.townId) || !!(c.trg.playerId && memberPlayers.has(c.trg.playerId));
       if (!srcOurs && !trgOurs) continue;
