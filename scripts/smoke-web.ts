@@ -181,8 +181,8 @@ const ctx = { store, worlds, gd: new GrepoDataClient('https://gd', 1000, fakeGd)
 }
 const bridge: BotBridge = {
   post: async () => 'm1', edit: async () => true, memberRoles: async () => [], members: async () => null, userName: async () => null, syncRoles: async () => undefined,
-  channels: () => [{ id: '600000000000000001', name: 'alerts' }, { id: '600000000000000002', name: 'general' }, { id: '600000000000000003', name: 'admins' }, { id: '600000000000000004', name: 'war-room' }],
-  roles: () => [{ id: '700000000000000001', name: 'Officers', color: '#e67e22' }, { id: '700000000000000002', name: 'Members', color: '#3498db' }, { id: '700000000000000003', name: 'Pact', color: '#1abc9c' }],
+  channels: async () => [{ id: '600000000000000001', name: 'alerts' }, { id: '600000000000000002', name: 'general' }, { id: '600000000000000003', name: 'admins' }, { id: '600000000000000004', name: 'war-room' }],
+  roles: async () => [{ id: '700000000000000001', name: 'Officers', color: '#e67e22' }, { id: '700000000000000002', name: 'Members', color: '#3498db' }, { id: '700000000000000003', name: 'Pact', color: '#1abc9c' }],
 };
 runtime.bridge = bridge;
 const admin = new AdminService(ctx, 's'.repeat(32), Date.now, new Set([OWNER]), () => bridge);

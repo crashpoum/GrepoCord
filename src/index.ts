@@ -18,7 +18,8 @@ import { handleIamButton, handleLiveRefresh, IAM_PREFIX, LIVE_REFRESH } from './
 import { noteError, runtime } from './bridge.js';
 import { sinks } from './log.js';
 import { syncGuildRoles } from './bot/poster.js';
-import { ChannelType, Routes } from 'discord.js';
+import { Routes } from 'discord.js';
+import { formatGuildChannels, formatGuildRoles, type RawChannel, type RawRole } from './bot/guildLists.js';
 
 if (!config.discordToken) {
   console.error('DISCORD_TOKEN is not set. For a token-free dry run use: npm run cli -- --help');
@@ -33,6 +34,7 @@ for (const w of store.trackedWorlds()) ctx.worlds.loadFromCache(w);
 seedEnvToken(store);
 
 const discordNo = (e: unknown, codes: number[]) => codes.includes(Number((e as { code?: unknown })?.code));
+const listCache = new Map<string, { at: number; channels: { id: string; name: string; type?: number }[]; roles: { id: string; name: string; color: string }[] }>();
 
 // Guilds intent only: no privileged intents (no message content, no member list scraping).
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
@@ -94,13 +96,32 @@ runtime.bridge = {
       return rows.filter((r) => r.user && !r.user.bot).map((r) => ({ userId: r.user!.id, name: r.nick || r.user!.global_name || r.user!.username }));
     } catch { return null; }
   },
-  channels(guildId) {
-    const g = client.guilds.cache.get(guildId);
-    return g ? [...g.channels.cache.values()].filter((c) => c.type === ChannelType.GuildText || c.type === ChannelType.GuildAnnouncement).sort((a, b) => ('position' in a && 'position' in b ? a.position - b.position : 0)).map((c) => ({ id: c.id, name: c.name })) : [];
+  async channels(guildId) {
+    const cached = listCache.get(`c:${guildId}`);
+    if (cached && cached.at > Date.now() - 45_000) return cached.channels;
+    try {
+      const chs = (await client.rest.get(Routes.guildChannels(guildId))) as RawChannel[];
+      const active = await client.rest.get(Routes.guildActiveThreads(guildId)).then((r) => (r as { threads?: RawChannel[] }).threads ?? []).catch(() => [] as RawChannel[]);
+      const channels = formatGuildChannels(chs, active);
+      listCache.set(`c:${guildId}`, { at: Date.now(), channels, roles: [] });
+      return channels;
+    } catch (e) {
+      log.warn(`bridge channels ${guildId}: ${(e as Error).message}`);
+      return [];
+    }
   },
-  roles(guildId) {
-    const g = client.guilds.cache.get(guildId);
-    return g ? [...g.roles.cache.values()].filter((r) => r.id !== guildId && !r.managed).sort((a, b) => b.position - a.position).map((r) => ({ id: r.id, name: r.name, color: r.hexColor })) : [];
+  async roles(guildId) {
+    const cached = listCache.get(`r:${guildId}`);
+    if (cached && cached.at > Date.now() - 45_000) return cached.roles;
+    try {
+      const rows = (await client.rest.get(Routes.guildRoles(guildId))) as RawRole[];
+      const roles = formatGuildRoles(rows, guildId);
+      listCache.set(`r:${guildId}`, { at: Date.now(), channels: [], roles });
+      return roles;
+    } catch (e) {
+      log.warn(`bridge roles ${guildId}: ${(e as Error).message}`);
+      return [];
+    }
   },
   async userName(guildId, userId) {
     const g = client.guilds.cache.get(guildId);

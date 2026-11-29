@@ -11,6 +11,8 @@ import { createWebApp } from '../src/web/server.js';
 import { issueSession } from '../src/web/auth.js';
 import { LiveHub } from '../src/web/live.js';
 import { WEB_STRINGS } from '../src/web/strings.js';
+import { formatGuildChannels, formatGuildRoles } from '../src/bot/guildLists.js';
+import type { BotBridge } from '../src/bridge.js';
 import { STRINGS } from '../src/i18n.js';
 import type { Ctx } from '../src/services.js';
 import { snap } from './helpers.js';
@@ -319,7 +321,7 @@ describe('admin and guest HTTP routes', () => {
 
 describe('strings', () => {
   it('new web and bot strings exist in EN and GR', () => {
-    for (const k of ['tabAlerts', 'tabOps', 'tabAdmin', 'tabMini', 'tabHelp', 'alertsTitle', 'opsTitle', 'admTitle', 'heatLayer', 'townHistory', 'miniTitle', 'refreshNow', 'admVisHint', 'admFeatRuler', 'admColUnconfirmed', 'admColCaptains', 'helpTitle', 'admCapApprove'] as const) {
+    for (const k of ['tabAlerts', 'tabOps', 'tabAdmin', 'tabMini', 'tabHelp', 'alertsTitle', 'opsTitle', 'admTitle', 'heatLayer', 'townHistory', 'miniTitle', 'refreshNow', 'admVisHint', 'admFeatRuler', 'admColUnconfirmed', 'admColCaptains', 'helpTitle', 'admCapApprove', 'admNoChannels', 'admGdToken'] as const) {
       expect(WEB_STRINGS.en[k]).toBeTruthy();
       expect(WEB_STRINGS.el[k]).toBeTruthy();
       expect(WEB_STRINGS.el[k]).not.toBe(WEB_STRINGS.en[k]);
@@ -328,3 +330,56 @@ describe('strings', () => {
     for (const k of Object.keys(en).filter((x) => /^(admin|alert|board|tracker|ghost|clock|iam)\./.test(x))) expect(el[k], k).toBeTruthy();
   });
 });
+
+describe('admin channel and role lists', () => {
+  it('formats REST payloads: text, announcement, forum and threads; skips categories, voice, @everyone and managed roles', () => {
+    const ch = formatGuildChannels([
+      { id: '1', name: 'general', type: 0, position: 1 },
+      { id: '2', name: 'news', type: 5, position: 0 },
+      { id: '3', name: 'Cat', type: 4, position: 0 },
+      { id: '4', name: 'reports', type: 15, position: 2 },
+      { id: '5', name: 'voice', type: 2, position: 3 },
+    ], [{ id: '9', name: 'today', type: 11, parent_id: '1' }]);
+    expect(ch.map((c) => c.name)).toEqual(['news', 'general', 'reports', 'general / today']);
+    const roles = formatGuildRoles([
+      { id: 'g1', name: '@everyone', color: 0, position: 0 },
+      { id: 'r1', name: 'Officers', color: 0xe67e22, position: 5 },
+      { id: 'r2', name: 'Bot', color: 1, managed: true, position: 4 },
+    ], 'g1');
+    expect(roles).toEqual([{ id: 'r1', name: 'Officers', color: '#e67e22' }]);
+  });
+
+  it('GET /api/admin/channels and /roles use a mocked bridge, and /api/admin/state includes the same lists', async () => {
+    const OWNER = '100000000000000001', ADMIN = '200000000000000002', MEMBER = '600000000000000006';
+    const store = new Store(':memory:');
+    store.setGuild({ guildId: 'g1', world: 'gr125', lang: 'en', verifiedRoleId: null });
+    store.addAdmin('g1', ADMIN, 'Leo', OWNER, NOW);
+    const c = { store } as unknown as Ctx;
+    const secret = 'h'.repeat(32);
+    const bridge: BotBridge = {
+      post: async () => 'm', edit: async () => true, memberRoles: async () => [], members: async () => null, userName: async () => null, syncRoles: async () => undefined,
+      channels: async (g) => (g === 'g1' ? [{ id: '600000000000000001', name: 'alerts', type: 0 }, { id: '600000000000000002', name: 'general / ops', type: 11 }] : []),
+      roles: async (g) => (g === 'g1' ? [{ id: '700000000000000001', name: 'Officers', color: '#e67e22' }] : []),
+    };
+    const admin = new AdminService(c, secret, () => NOW, new Set([OWNER]), () => bridge);
+    const app = createWebApp({ ctx: c, guilds: { has: () => true, name: () => 'G' }, secret, staticDir: null, fetchImpl: fetch, admin, now: () => NOW });
+    const srv = http.createServer(app.handler);
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+    const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+    const tok = (u: string) => issueSession(secret, { u, g: 'g1', n: u }, 1, NOW);
+    const h = (u: string) => ({ Authorization: `Bearer ${tok(u)}` });
+    try {
+      expect((await fetch(`${base}/api/admin/channels`, { headers: h(MEMBER) })).status).toBe(403);
+      expect((await fetch(`${base}/api/admin/roles`, { headers: h(MEMBER) })).status).toBe(403);
+      const ch = await (await fetch(`${base}/api/admin/channels`, { headers: h(ADMIN) })).json() as { channels: { id: string; name: string }[] };
+      const rl = await (await fetch(`${base}/api/admin/roles`, { headers: h(ADMIN) })).json() as { roles: { id: string; name: string }[] };
+      expect(ch.channels).toEqual([{ id: '600000000000000001', name: 'alerts', type: 0 }, { id: '600000000000000002', name: 'general / ops', type: 11 }]);
+      expect(rl.roles).toEqual([{ id: '700000000000000001', name: 'Officers', color: '#e67e22' }]);
+      const st = await (await fetch(`${base}/api/admin/state`, { headers: h(ADMIN) })).json() as { channels: unknown[]; roles: unknown[]; status: { token: { hasToken: boolean } } };
+      expect(st.channels).toEqual(ch.channels);
+      expect(st.roles).toEqual(rl.roles);
+      expect(st.status.token.hasToken).toBe(false);
+    } finally { app.hub.stop(); srv.close(); }
+  });
+});
+

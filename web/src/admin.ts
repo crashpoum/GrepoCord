@@ -22,7 +22,8 @@ export interface AdminState {
   live: Health | null; audit: { id: number; userId: string; userName: string | null; action: string; detail: string; at: number }[];
   announcements: { id: number; channelId: string; text: string; postAt: number; status: string; error: string | null }[];
   guests: { id: string; label: string; createdAt: number; expiresAt: number; revoked: boolean }[];
-  status: { uptimeSec: number; worldRefreshedAt: number | null; errors: { at: number; msg: string }[]; discord: boolean; publicUrl: string | null; serverNow: number };
+  status: { uptimeSec: number; worldRefreshedAt: number | null; errors: { at: number; msg: string }[]; discord: boolean; publicUrl: string | null; serverNow: number;
+    token?: { hasToken: boolean; accessExp: number | null; lastError: string | null; intelChannelId: string | null; source: string | null } };
 }
 
 const SECTIONS = ['Status', 'Alerts', 'Access', 'Linking', 'Sides', 'Live', 'Drawing', 'Sync', 'Trackers', 'Lang', 'Announce', 'Guests', 'Planner', 'Backup', 'Admins', 'Audit'] as const;
@@ -203,7 +204,7 @@ export class AdminScreen {
     const now = s.status.serverNow;
     const when = (ms: number | null) => (ms ? esc(fmtAt(ms / 1000, lang, undefined, now / 1000)) : esc(L('agoNever')));
     const ago = (ms: number | null) => (ms ? esc(L('updatedAgo', { t: ageText(now - ms, L) })) : esc(L('agoNever')));
-    const chSel = (id: string, cur: string | null) => `<select id="${id}"><option value="">${esc(L('admChannelNone'))}</option>${s.channels.map((c) => `<option value="${c.id}"${c.id === cur ? ' selected' : ''}>#${esc(c.name)}</option>`).join('')}</select>`;
+    const chSel = (id: string, cur: string | null) => `<select id="${id}"><option value="">${esc(L('admChannelNone'))}</option>${s.channels.map((c) => `<option value="${c.id}"${c.id === cur ? ' selected' : ''}>#${esc(c.name)}</option>`).join('')}</select>${s.channels.length ? '' : `<span class="muted small">${esc(L('admNoChannels'))}</span>`}`;
     const featLabel = (f: FeatureId) => L((
       { live: 'admFeatLive', map: 'admFeatMap', mini: 'admFeatMini', troops: 'admVisTroops', alerts: 'admVisAlerts', ops: 'admVisOps', help: 'admFeatHelp',
         draw: 'admFeatDraw', ruler: 'admFeatRuler', range: 'admFeatRange', heatmap: 'admFeatHeatmap', movements: 'admFeatMovements', refresh: 'admFeatRefresh' } as const
@@ -220,7 +221,9 @@ export class AdminScreen {
           <div><span class="muted small">${esc(L('admLiveState'))}</span><b class="st-${esc(h?.state ?? 'idle')}">${esc(h?.state ?? 'idle')}${h?.error ? ` · ${esc(h.error)}` : ''}</b></div>
           <div><span class="muted small">${esc(L('admLastOk'))}</span><b>${ago(h?.lastOkAt ?? null)}</b></div>
           <div><span class="muted small">${esc(L('admNextPoll'))}</span><b>${when(h?.nextPollAt ?? null)} · ${h?.intervalSec ?? '-'}s</b></div>
-          <div><span class="muted small">${esc(L('admBudget'))}</span><b>${h?.budgetUsed ?? 0}</b></div></div>
+          <div><span class="muted small">${esc(L('admBudget'))}</span><b>${h?.budgetUsed ?? 0}</b></div>
+          <div><span class="muted small">${esc(L('admGdToken'))}</span><b>${s.status.token?.hasToken ? esc(s.status.token.accessExp ? L('admGdTokenExp', { t: fmtAt(s.status.token.accessExp / 1000, lang, undefined, now / 1000) }) : L('admGdTokenOn')) : esc(L('admGdTokenOff'))}</b></div></div>
+          ${s.status.token?.lastError ? `<div class="sx-warn">${esc(s.status.token.lastError)}</div>` : ''}
           ${s.status.discord ? '' : `<div class="sx-warn">${esc(L('admDiscordOff'))}</div>`}
           ${s.me.admin || s.me.owner ? `<div class="adm-act"><button class="btn small" data-a="restart">🔁 ${esc(L('admRestartPoll'))}</button></div>` : ''}
           <details${s.status.errors.length ? '' : ' disabled'}><summary>${esc(L('admRecentErrors'))} (${s.status.errors.length})</summary><ul class="adm-log">${s.status.errors.map((e) => `<li><span class="muted small">${when(e.at)}</span> ${esc(e.msg)}</li>`).join('')}</ul></details>`;

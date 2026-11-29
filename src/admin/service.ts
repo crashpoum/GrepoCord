@@ -77,6 +77,8 @@ export class AdminService {
   }
   /** Is this Discord user a bot admin here (owner or listed)? Used by the Approve/Reject buttons too. */
   isBotAdmin(g: string, u: string) { return this.isOwner(u) || this.ctx.store.isAdmin(g, u); }
+  async guildChannels(g: string) { return (await this.bridge()?.channels(g).catch(() => []) ) ?? []; }
+  async guildRoles(g: string) { return (await this.bridge()?.roles(g).catch(() => []) ) ?? []; }
   isCaptain(g: string, u: string) { return this.ctx.store.isCaptain(g, u) && !this.isBotAdmin(g, u); }
   /** Owner and bot admins always; a listed captain only if that tick is on. */
   mayCaptain(g: string, u: string, perm: import('./settings.js').CaptainPerm) {
@@ -107,12 +109,16 @@ export class AdminService {
     const topAlliances = snap ? [...snap.alliances.values()].sort((a, c) => c.points - a.points).slice(0, 60).map((a) => ({ id: a.id, name: a.name, points: a.points })) : [];
     const lastRefreshSec = world ? this.ctx.worlds?.lastRefreshAt(world) ?? null : null;
     const lastRefresh = lastRefreshSec ? lastRefreshSec * 1000 : null; // WorldManager keeps unix seconds
+    const channels = b ? await b.channels(g).catch(() => []) : [];
+    const roles = b ? await b.roles(g).catch(() => []) : [];
+    const roleName = (id: string) => roles.find((r) => r.id === id)?.name ?? null;
+    const tok = this.ctx.store.getGdToken(g);
     return {
       me: { userId: v.userId, owner: v.owner, admin: v.admin, captain: v.captain }, ownerConfigured: this.owners.size > 0,
       guild: { id: g, lang: gc.lang, world }, settings: s,
       admins: store.listAdmins(g), captains: store.listCaptains(g), owners: [...this.owners].map((u) => ({ userId: u, name: nm(u) })),
-      grants: store.listGrants(g).map((x) => ({ ...x, active: isActive(x, this.now()), name: x.kind === 'user' ? nm(x.targetId) : (b?.roles(g).find((r) => r.id === x.targetId)?.name ?? null) })),
-      channels: b?.channels(g) ?? [], roles: b?.roles(g) ?? [],
+      grants: store.listGrants(g).map((x) => ({ ...x, active: isActive(x, this.now()), name: x.kind === 'user' ? nm(x.targetId) : roleName(x.targetId) })),
+      channels, roles,
       claims: pendings.map((c) => ({ ...c, player: pname(c.playerId), userName: c.userName ?? nm(c.userId) })),
       links: links.map((l) => ({ userId: l.userId, name: nm(l.userId), playerId: l.playerId, player: pname(l.playerId), at: l.verifiedAt })),
       suggestions, membersListed: !!listed,
@@ -123,7 +129,8 @@ export class AdminService {
       audit: store.listAudit(g, 100),
       announcements: store.listAnnouncements(g),
       guests: store.listGuestLinks(g),
-      status: { uptimeSec: Math.floor((this.now() - runtime.startedAt) / 1000), worldRefreshedAt: lastRefresh, errors: runtime.errors.slice(-20).reverse(), discord: !!b, publicUrl: config.publicUrl || null, serverNow: this.now() },
+      status: { uptimeSec: Math.floor((this.now() - runtime.startedAt) / 1000), worldRefreshedAt: lastRefresh, errors: runtime.errors.slice(-20).reverse(), discord: !!b, publicUrl: config.publicUrl || null, serverNow: this.now(),
+        token: tok ? { hasToken: true, accessExp: tok.accessExp, lastError: tok.lastError ?? null, intelChannelId: tok.intelChannelId, source: tok.source } : { hasToken: false, accessExp: null, lastError: null, intelChannelId: null, source: null } },
     };
   }
 

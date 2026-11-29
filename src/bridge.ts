@@ -12,9 +12,9 @@ export interface BotBridge {
   memberRoles(guildId: string, userId: string): Promise<string[] | null>;
   /** Members with display names when Discord lets the bot list them (needs the Server Members intent); else null. */
   members(guildId: string): Promise<{ userId: string; name: string }[] | null>;
-  /** Text channels and roles for the admin panel pickers (gateway cache). */
-  channels(guildId: string): { id: string; name: string }[];
-  roles(guildId: string): { id: string; name: string; color: string }[];
+  /** Text/announcement/forum/thread channels and roles for the admin panel pickers (REST, not the gateway cache). */
+  channels(guildId: string): Promise<{ id: string; name: string; type?: number }[]>;
+  roles(guildId: string): Promise<{ id: string; name: string; color: string }[]>;
   userName(guildId: string, userId: string): Promise<string | null>;
   /** Re-apply verified/alliance roles after a link change. */
   syncRoles(guildId: string, userIds: string[]): Promise<void>;

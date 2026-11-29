@@ -104,7 +104,7 @@ canvas.chart { width:100%; height:130px; display:block; background:#fffaf0; bord
 .gd-body { flex:1; min-height:0; display:flex; gap:8px; padding:8px; }
 .gd-panel { flex:1; min-width:0; display:flex; flex-direction:column; border:2px solid #1d3f68; border-radius:4px; overflow:hidden; background:#f3e8c8; }
 .gd-title { display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:8px; background:linear-gradient(#3b6fb0,#2a5591); color:#fff; padding:5px 10px; font-weight:700; }
-.gd-title .clock { font-variant-numeric:tabular-nums; } .gd-title .ttl { text-align:center; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.gd-title .clock { font-variant-numeric:tabular-nums; display:inline-flex; align-items:center; justify-content:center; height:auto; line-height:1.2; padding:2px 8px; border-radius:999px; background:rgba(0,0,0,.28); font-size:12px; font-weight:700; white-space:nowrap; letter-spacing:.02em; } .gd-title .ttl { text-align:center; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .liveflag { background:#2fae4e; color:#fff; border-radius:3px; padding:0 8px; font-size:12px; letter-spacing:.05em; } .liveflag.off { background:#8a6d1f; }
 .gd-tabs { display:flex; background:#e2d3a6; border-bottom:1px solid #c4ab70; }
 .gd-tabs button { background:none; border:0; border-right:1px solid #c4ab70; padding:5px 12px; font:inherit; font-size:12px; color:#4a3412; cursor:pointer; }
@@ -477,8 +477,8 @@ h3 .sx-count { margin-left:6px; }
 
 /* ---- map town panel + clock */
 .det h4 { margin:10px 0 4px; font-size:12px; color:var(--muted); }
-.clock { display:flex; align-items:flex-end; gap:2px; height:48px; background:var(--panel2); border-radius:4px; padding:3px; }
-.clock i { flex:1; background:#f0a33a; min-height:1px; border-radius:1px; }
+.act-clock { display:flex; align-items:flex-end; gap:2px; height:48px; background:var(--panel2); border-radius:4px; padding:3px; }
+.act-clock i { flex:1; background:#f0a33a; min-height:1px; border-radius:1px; }
 .clock-x { display:flex; justify-content:space-between; font-size:10px; color:var(--muted); }
 
 /* ---- map tools: ruler, range rings, smart search */

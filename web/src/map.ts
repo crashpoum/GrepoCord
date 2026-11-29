@@ -507,7 +507,7 @@ export class MapView {
       const off = -new Date().getTimezoneOffset() / 60;
       const loc = Array.from({ length: 24 }, (_, i) => d.clock![(((i - off) % 24) + 24) % 24 | 0] ?? 0);
       const max = Math.max(1, ...loc);
-      h += `<h4>${esc(L('townClock'))}</h4><div class="clock">${loc.map((n, i) => `<i style="height:${Math.round((n / max) * 100)}%" title="${String(i).padStart(2, '0')}:00 · ${n}"></i>`).join('')}</div><div class="clock-x"><span>0</span><span>6</span><span>12</span><span>18</span><span>23</span></div>`;
+      h += `<h4>${esc(L('townClock'))}</h4><div class="act-clock">${loc.map((n, i) => `<i style="height:${Math.round((n / max) * 100)}%" title="${String(i).padStart(2, '0')}:00 · ${n}"></i>`).join('')}</div><div class="clock-x"><span>0</span><span>6</span><span>12</span><span>18</span><span>23</span></div>`;
     }
     if (d.troops) h += `<h4>${esc(L('townTroops'))}</h4><p class="small muted">${esc(d.troops.player)}</p><div class="small">${esc(L('inTown'))}: ${unitsAny(d.troops.town.total, this.o.units ?? {}, esc, 18) || '—'}</div>`;
     if (d.incoming?.length) h += `<h4>${esc(L('townIncoming'))}</h4><ul class="list small">${d.incoming.slice(0, 10).map((x) => `<li>${typeChip(x.cmd.type, L, esc)} ${esc(x.cmd.from_player ?? '?')} · <b>${esc(fmtAt(x.cmd.arrival, lang))}</b></li>`).join('')}</ul>`;

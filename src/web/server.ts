@@ -457,10 +457,12 @@ export function createWebApp(deps: WebDeps) {
         const body = await townPanel(ctx, gg, s.g, world, s.u, id, { troops: admin.can('troops', v, s.g), alerts: admin.can('alerts', v, s.g) });
         return body ? json(res, 200, body, req) : json(res, 404, { error: 'not found' });
       }
-      if (p === '/api/admin/state' || p === '/api/admin/action' || p === '/api/admin/backup') {
+      if (p === '/api/admin/state' || p === '/api/admin/action' || p === '/api/admin/backup' || p === '/api/admin/channels' || p === '/api/admin/roles') {
         const v = await viewer();
         if (!v.admin && !v.captain) return deny();
         if (p === '/api/admin/state') return json(res, 200, await admin.state(s.g, v), req);
+        if (p === '/api/admin/channels') return json(res, 200, { channels: await admin.guildChannels(s.g) }, req);
+        if (p === '/api/admin/roles') return json(res, 200, { roles: await admin.guildRoles(s.g) }, req);
         if (p === '/api/admin/backup') {
           if (!v.owner && !v.admin) return deny();
           ctx.store.audit(s.g, s.u, s.n ?? null, 'backup.download', '', now());
