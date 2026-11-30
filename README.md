@@ -151,7 +151,7 @@ cp .env.example .env    # fill DISCORD_TOKEN, CLIENT_ID, DEV_GUILD_ID, USER_AGEN
 |---|---|---|---|
 | `DISCORD_TOKEN` | yes (bot/register) | | Bot token |
 | `CLIENT_ID` | yes (register) | | Application ID |
-| `DEV_GUILD_ID` | no | | Register commands to this server only (instant). Empty = global (up to ~1 h) |
+| `DEV_GUILD_ID` | no | | Register commands to this server only (instant). Empty = global (up to ~1 h); old server-only copies are then removed automatically |
 | `DB_PATH` | no | `./data/grepocord.sqlite` | SQLite file. An old `grepodiscord.sqlite` in the same folder is renamed automatically |
 | `MARKETS` | no | `gr,en` | Accepted markets |
 | `DEFAULT_LANG` | no | `en` | `en` or `el` for new servers |
