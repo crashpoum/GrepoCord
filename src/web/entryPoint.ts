@@ -39,6 +39,39 @@ async function call<T>(f: typeof fetch, method: string, path: string, token: str
 
 export type EntryPointResult = { status: 'skipped' | 'created' | 'updated' | 'unchanged'; message: string };
 
+async function activityToken(f: typeof fetch, id: string, secret: string): Promise<string> {
+  const tr = await f(`${API}/oauth2/token`, {
+    method: 'POST', signal: AbortSignal.timeout(15_000),
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: `Basic ${Buffer.from(`${id}:${secret}`).toString('base64')}` },
+    body: new URLSearchParams({ grant_type: 'client_credentials', scope: 'applications.commands.update' }),
+  });
+  const tj = (await tr.json().catch(() => ({}))) as { access_token?: string; error?: string; error_description?: string };
+  if (!tr.ok || !tj.access_token) {
+    throw new Error(`Activity app token failed: HTTP ${tr.status} ${tj.error ?? ''} ${tj.error_description ?? ''}`.trim()
+      + (tj.error === 'invalid_client' ? ' (check ACTIVITY_CLIENT_ID / ACTIVITY_CLIENT_SECRET)' : ''));
+  }
+  return tj.access_token;
+}
+
+/** Remove the Activity app's old per-server commands (left from earlier setups) in these servers. Its global commands stay. */
+export async function clearActivityGuildCommands(guilds: { id: string; name: string }[], f: typeof fetch = fetch,
+  id = config.activityClientId, secret = config.activityClientSecret): Promise<string[]> {
+  if (!id || !secret || id === config.clientId) return [];
+  const token = await activityToken(f, id, secret);
+  const out: string[] = [];
+  for (const g of guilds) {
+    try {
+      const old = await call<Cmd[]>(f, 'GET', `/applications/${id}/guilds/${g.id}/commands`, token);
+      if (!old.length) continue;
+      await call<unknown>(f, 'PUT', `/applications/${id}/guilds/${g.id}/commands`, token, []);
+      out.push(`Removed ${old.length} old server-only Activity app commands from ${g.name} (${g.id}).`);
+    } catch (e) {
+      out.push(`Could not check Activity app commands in ${g.name} (${g.id}): ${(e as Error).message}`);
+    }
+  }
+  return out;
+}
+
 export async function ensureEntryPoint(f: typeof fetch = fetch, id = config.activityClientId, secret = config.activityClientSecret): Promise<EntryPointResult> {
   if (!id || !secret) return { status: 'skipped', message: 'Entry Point command skipped: set ACTIVITY_CLIENT_ID and ACTIVITY_CLIENT_SECRET in .env to register the Activity\'s "launch" command.' };
   const tr = await f(`${API}/oauth2/token`, {

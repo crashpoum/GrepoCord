@@ -6,7 +6,7 @@
 import { REST, Routes } from 'discord.js';
 import { config } from './config.js';
 import { commandJson } from './bot/commands.js';
-import { ENTRY_POINT, ensureEntryPoint } from './web/entryPoint.js';
+import { ENTRY_POINT, clearActivityGuildCommands, ensureEntryPoint } from './web/entryPoint.js';
 
 if (!config.discordToken || !config.clientId) {
   console.error('DISCORD_TOKEN and CLIENT_ID are required to register commands.');
@@ -34,6 +34,9 @@ if (!config.devGuildId) {
         console.warn(`Could not check server-only commands in ${g.name} (${g.id}): ${(e as Error).message}`);
       }
     }
+    try { for (const line of await clearActivityGuildCommands(guilds)) console.log(line); }
+    catch (e) { console.warn(`Could not clean Activity app server-only commands: ${(e as Error).message}`); }
+    console.log(`Checked ${guilds.length} server(s) for old server-only commands.`);
   } catch (e) {
     console.warn(`Could not list servers to clean old server-only commands: ${(e as Error).message}`);
   }
