@@ -134,7 +134,7 @@ export class MapView {
         <button class="gbtn" data-export title="${esc(L('mapExport'))}">⤓ ${esc(L('mapExport'))}</button>
         <button class="gbtn side-toggle">☰ ${esc(L('legend'))}</button></div>
       <div class="isl-pop" hidden></div>
-      <div class="zoom"><button data-z="1">+</button><button data-z="-1">−</button></div>
+      <div class="map-ctrls"><div class="zoom"><button data-z="1">+</button><button data-z="-1">−</button></div></div>
       <div class="overlay"><button class="gbtn" data-play>▶ ${esc(L('play'))}</button><input type="range" min="0" max="1000" value="1000"><span class="when"></span>
         <button class="gbtn" data-now>${esc(L('now'))}</button>
         <select data-win><option value="1">${esc(L('day1'))}</option><option value="7" selected>${esc(L('day7'))}</option><option value="30">${esc(L('day30'))}</option></select></div>

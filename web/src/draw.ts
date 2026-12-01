@@ -88,7 +88,7 @@ export class DrawLayer {
         <button data-act="all" class="dwide danger" hidden title="${esc(L('drawClearAll'))}">${esc(L('drawClearAll'))}</button>
         <span class="dcount"></span>
       </div><div class="dmsg" hidden></div>`;
-    host.appendChild(this.bar);
+    (host.querySelector('.map-ctrls') ?? host).appendChild(this.bar);
     this.msgEl = this.bar.querySelector('.dmsg')!;
     this.bind();
     map.afterPaint = () => this.paint();

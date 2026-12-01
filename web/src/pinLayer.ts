@@ -42,7 +42,7 @@ export class PinLayer {
     this.bar.className = 'pinbar';
     this.bar.innerHTML = `<button class="dtog dvis on" data-act="vis" title="${esc(L('pinTitle'))}">📌</button>
       <button class="dtog" data-act="place" title="${esc(L('pinPlace'))}">＋</button>`;
-    host.appendChild(this.bar);
+    (host.querySelector('.map-ctrls') ?? host).appendChild(this.bar);
     this.pop = document.createElement('div');
     this.pop.className = 'pin-pop';
     this.pop.hidden = true;
