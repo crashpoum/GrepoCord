@@ -18,15 +18,18 @@ export interface BotBridge {
   userName(guildId: string, userId: string): Promise<string | null>;
   /** Re-apply verified/alliance roles after a link change. */
   syncRoles(guildId: string, userIds: string[]): Promise<void>;
+  /** Direct message to one user (admin-only reports); false when Discord refuses (DMs closed). */
+  dm?(userId: string, payload: DiscordPayload): Promise<boolean>;
 }
 
 import type { LiveHub } from './web/live.js';
 import type { AdminService } from './admin/service.js';
 import type { GgService } from './web/ggTroops.js';
+import type { AskService } from './ai/ask.js';
 
 /** Process-wide handles shared by the bot side and the web app (set once at startup). */
-export const runtime: { bridge: BotBridge | null; hub: LiveHub | null; admin: AdminService | null; gg: GgService | null; startedAt: number; errors: { at: number; msg: string }[] } =
-  { bridge: null, hub: null, admin: null, gg: null, startedAt: Date.now(), errors: [] };
+export const runtime: { bridge: BotBridge | null; hub: LiveHub | null; admin: AdminService | null; gg: GgService | null; ask: AskService | null; startedAt: number; errors: { at: number; msg: string }[] } =
+  { bridge: null, hub: null, admin: null, gg: null, ask: null, startedAt: Date.now(), errors: [] };
 /** Recent warnings/errors for the admin status page (ring buffer, no secrets: callers pass short messages). */
 export function noteError(msg: string, at = Date.now()) {
   runtime.errors.push({ at, msg: msg.replace(/(ggc1_|Bearer\s+)[\w-]+/g, '$1…').slice(0, 300) });

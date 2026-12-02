@@ -1,4 +1,5 @@
 /** Interaction handlers (slash commands + autocomplete). */
+import { handleAsk } from './askHandlers.js';
 import { AttachmentBuilder, MessageFlags, type AutocompleteInteraction, type ChatInputCommandInteraction, type APIEmbed, type Guild } from 'discord.js';
 import { config } from '../config.js';
 import { log } from '../log.js';
@@ -88,6 +89,7 @@ export async function handleCommand(ctx: Ctx, i: ChatInputCommandInteraction) {
       case 'op': return await handleOp(ctx, i, lang);
       case 'report': return await handleReport(ctx, i, lang);
       case 'newspaper': return await handleNewspaper(ctx, i, lang);
+      case 'ask': return await handleAsk(ctx, i, lang);
       case 'sync': return await handleSync(ctx, i, lang);
       case 'admin': return await handleAdminCmd(ctx, i, lang);
       case 'iam': case 'activity': {

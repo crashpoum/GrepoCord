@@ -5,7 +5,7 @@
 import type { IncomingType } from '../web/syncFeeds.js';
 
 /** Every tab and map tool the admin can show or hide per member kind and Discord role. */
-export const FEATURES = ['live', 'map', 'mini', 'troops', 'alerts', 'ops', 'teams', 'help', 'draw', 'pins', 'ruler', 'range', 'heatmap', 'movements', 'refresh'] as const;
+export const FEATURES = ['live', 'map', 'mini', 'troops', 'alerts', 'ops', 'teams', 'help', 'draw', 'pins', 'ruler', 'range', 'heatmap', 'movements', 'refresh', 'ask'] as const;
 export type FeatureId = typeof FEATURES[number];
 export const isFeature = (s: string): s is FeatureId => (FEATURES as readonly string[]).includes(s);
 /** @deprecated Use FeatureId; kept so older grant/tab typings still compile. */
@@ -31,7 +31,21 @@ export interface AdminSettings {
   teamsConflictGap: number;
   /** What a listed captain may do. Owner and bot admins ignore this (they can do everything except owner-only actions). */
   captainPerms: CaptainPerms;
+  /** AI helpers: the weekly alliance health check (admins only) and the admin-written rules/FAQ text for /ask help. */
+  ai: { health: HealthSettings; rules: string };
 }
+export interface HealthSettings {
+  on: boolean;
+  /** Optional admin-only channel for the weekly report (the bot never checks who can read it: pick a private one). */
+  channelId: string | null;
+  /** Also send it as a direct message to the bot admins and the owner. */
+  dm: boolean;
+  /** Days without any change before a member counts as inactive. */
+  inactiveDays: number;
+  /** Day of the week (0 = Sunday) and hour in world time. */
+  weekday: number; hour: number;
+}
+export const RULES_MAX_CHARS = 8000;
 
 export const CAPTAIN_PERMS = ['approveLinks', 'announce', 'moderateDraw', 'alertSettings', 'opsGrants', 'createTeams'] as const;
 export type CaptainPerm = typeof CAPTAIN_PERMS[number];
@@ -46,7 +60,7 @@ export const DEFAULT_SETTINGS: AdminSettings = {
   visibility: {
     live: visOpen(), map: visOpen(), mini: visOpen(), refresh: visOpen(),
     ruler: visOpen(), range: visOpen(), heatmap: visOpen(), movements: visOpen(), draw: visOpen(), pins: visOpen(),
-    troops: visOpen(), alerts: visOpen(), ops: visAdmins(), teams: visLinked(), help: visOpen(),
+    troops: visOpen(), alerts: visOpen(), ops: visAdmins(), teams: visLinked(), help: visOpen(), ask: visLinked(),
   },
   colors: { own: null, ally: null, enemy: null },
   ownAlliances: [],
@@ -59,6 +73,7 @@ export const DEFAULT_SETTINGS: AdminSettings = {
   teamsArchiveDays: 30,
   teamsConflictGap: 10,
   captainPerms: { ...DEFAULT_CAPTAIN_PERMS },
+  ai: { health: { on: false, channelId: null, dm: false, inactiveDays: 3, weekday: 1, hour: 10 }, rules: '' },
 };
 
 const SNOW = /^\d{5,25}$/;
@@ -152,6 +167,17 @@ export function sanitizeSettings(raw: unknown, base: AdminSettings = DEFAULT_SET
   }
   if ('teamsArchiveDays' in r) o.teamsArchiveDays = int(r.teamsArchiveDays, 1, 365, o.teamsArchiveDays);
   if ('teamsConflictGap' in r) o.teamsConflictGap = int(r.teamsConflictGap, 0, 600, o.teamsConflictGap);
+  if (isObj(r.ai)) {
+    const a = r.ai;
+    if (isObj(a.health)) {
+      const h = a.health, d = o.ai.health;
+      o.ai.health = {
+        on: 'on' in h ? h.on === true : d.on, channelId: 'channelId' in h ? snow(h.channelId) : d.channelId, dm: 'dm' in h ? h.dm === true : d.dm,
+        inactiveDays: int(h.inactiveDays, 1, 30, d.inactiveDays), weekday: int(h.weekday, 0, 6, d.weekday), hour: int(h.hour, 0, 23, d.hour),
+      };
+    }
+    if (typeof a.rules === 'string') o.ai.rules = a.rules.replace(/\r/g, '').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').slice(0, RULES_MAX_CHARS);
+  }
   if (isObj(r.captainPerms)) {
     const p = r.captainPerms;
     for (const k of CAPTAIN_PERMS) if (k in p) o.captainPerms[k] = p[k] === true;

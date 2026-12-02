@@ -47,6 +47,8 @@ export class MapView {
   private windowDays = 7;
   private playing: number | undefined;
   private highlight: { kind: 'a' | 'p' | 't' | 'o' | 'xy'; id: number; x?: number; y?: number } | null = null;
+  /** Towns matched by an Ask question (ringed in magenta). */
+  private matches: Set<number> | null = null;
   private speeds: MapSpeeds;
   private rulerMode = false;
   private rulerA: number | null = null;
@@ -369,6 +371,7 @@ export class MapView {
       if (this.o.me && own && own.p === this.o.me) ring(tw, '#ffe14d', 2.5, 1.5);
       else if (side === 'own' || side === 'ally') ring(tw, SIDE_COLOR[side], 2.8, 1.6);
       if (hl && ((hl.kind === 'o' && oceanOf(tw.ix, tw.iy) === hl.id) || (own && ((hl.kind === 'a' && own.a === hl.id) || (hl.kind === 'p' && own.p === hl.id) || (hl.kind === 't' && tw.id === hl.id))))) ring(tw, '#ffffff', 4, 2);
+      if (this.matches?.has(tw.id)) ring(tw, '#ff4fd8', 5.5, 2.6);
       if (this.showTargets && this.targets.has(tw.id)) ring(tw, '#ff9f1a', 5 + Math.min(6, this.targets.get(tw.id)!), 2.5);
       if (this.selected === tw.id) ring(tw, '#ffffff', 7, 1.5);
     }
@@ -815,6 +818,12 @@ export class MapView {
 
   // ------------------------------------------------------------ interaction
   private setT(t: number) { this.t = Math.max(this.tMin, Math.min(this.tMax, t)); this.slider.value = String(Math.round(((this.t - this.tMin) / Math.max(1, this.tMax - this.tMin)) * 1000)); this.draw(); }
+  /** Ask results: ring these towns and fit the view to them (null clears). */
+  setMatches(ids: number[] | null) {
+    this.matches = ids?.length ? new Set(ids) : null;
+    if (this.matches) { const m = this.matches; this.centerOn((tw) => m.has(tw.id)); } else this.draw();
+  }
+  focusTownById(id: number) { this.focusTown(id); }
   private focusTown(id: number) {
     const tw = this.townById.get(id);
     if (!tw) return;

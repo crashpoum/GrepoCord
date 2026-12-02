@@ -5,6 +5,9 @@ import type { Ctx } from '../services.js';
 import { runTokenCare } from './tokenCare.js';
 import { recordHistory } from './insights.js';
 import { runNewspapers } from './aiHandlers.js';
+import { runHealthChecks } from '../ai/healthRun.js';
+import { runtime } from '../bridge.js';
+import { DEFAULT_SETTINGS } from '../admin/settings.js';
 import { postFeedEvents, processPendingVerifications, syncRolesForWorld } from './poster.js';
 import { bumpActivityClock, runAnnouncements, runGhostWatch, runTrackers } from './trackers.js';
 import { rollBaselines, runOpReminders, sendThreatAlerts, updateBoardsForWorld } from './warPoster.js';
@@ -57,7 +60,9 @@ export function startScheduler(client: Client, ctx: Ctx): () => void {
   const news = () => {
     if (newsBusy) return;
     newsBusy = true;
-    void runNewspapers(client, ctx).catch((e) => log.error(`newspapers failed: ${e}`)).finally(() => { newsBusy = false; });
+    void runNewspapers(client, ctx).catch((e) => log.error(`newspapers failed: ${e}`))
+      .then(() => runHealthChecks(ctx, { bridge: runtime.bridge, settings: (g) => runtime.admin?.settings(g) ?? DEFAULT_SETTINGS, live: (g) => runtime.hub?.liveSides(g) ?? { own: [], attackers: [] } }))
+      .catch((e) => log.error(`health checks failed: ${e}`)).finally(() => { newsBusy = false; });
   };
   const h4 = setInterval(news, 5 * 60_000);
   const t1 = setTimeout(news, 60_000);

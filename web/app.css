@@ -727,3 +727,20 @@ h3 .sx-count { margin-left:6px; }
 .tm-sum-g { display:grid; grid-template-columns:repeat(auto-fit, minmax(200px,1fr)); gap:10px; }
 .tm .bad { color:#ff8a8c; }
 @media (max-width: 720px) { .tm-layout { grid-template-columns:minmax(0,1fr); } .tm-land { grid-template-columns:22px minmax(0,1fr); } .tm-lt { grid-column:2; align-items:flex-start; text-align:left; } }
+
+/* Ask (AI helpers) */
+.ask-btn.on { background: #ff4fd8; color: #fff; }
+.ask-panel { position: absolute; top: 52px; left: 10px; z-index: 6; width: min(380px, calc(100% - 20px)); max-height: calc(100% - 120px); overflow: auto;
+  background: var(--panel, #1c2230); border: 1px solid #ff4fd866; border-radius: 10px; padding: 10px; box-shadow: 0 6px 24px #0008; }
+.ask-form { display: flex; gap: 6px; align-items: center; }
+.ask-form input { flex: 1; min-width: 0; }
+.ask-list { list-style: none; margin: 6px 0 0; padding: 0; }
+.ask-list li { padding: 5px 6px; border-radius: 6px; cursor: pointer; border-left: 3px solid #ff4fd8; margin-bottom: 4px; background: #ffffff08; }
+.ask-list li:hover { background: #ff4fd822; }
+.help-ask .ask-out { margin-top: 8px; }
+.help-ask blockquote { margin: 6px 0; padding: 6px 10px; border-left: 3px solid #888; background: #ffffff08; white-space: pre-wrap; }
+.ask-answer { white-space: pre-wrap; }
+.ask-unknown { font-style: italic; }
+.adm-health td.neg { color: #e5534b; }
+.adm-hc-note { white-space: pre-wrap; background: #ffffff08; padding: 8px; border-radius: 6px; }
+.adm-inline { display: inline-flex; gap: 6px; }

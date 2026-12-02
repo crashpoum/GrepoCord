@@ -3,6 +3,7 @@
  * Each action is checked server-side (mayRun) and written to the audit log. The owner (OWNER_USER_ID) is the only one
  * who can add or remove admins and restore a backup.
  */
+import { buildHealth, deliverHealth, healthOurs, lastHealth } from '../ai/healthRun.js';
 import { randomBytes } from 'node:crypto';
 import type { Ctx } from '../services.js';
 import { config } from '../config.js';
@@ -126,6 +127,8 @@ export class AdminService {
       alliances: topAlliances,
       sync: store.syncOverview(g).map((x) => ({ ...x, name: nm(x.userId), player: pname(x.playerId) })),
       live: this.hub?.health(g, gc.lang) ?? null,
+      // Alliance health check: bot admins and the owner only (captains never see it).
+      health: v.admin || v.owner ? { ...lastHealth(this.ctx, g), ai: !!this.ctx.ai?.available } : null,
       audit: store.listAudit(g, 100),
       announcements: store.listAnnouncements(g),
       guests: store.listGuestLinks(g),
@@ -205,6 +208,15 @@ export class AdminService {
         return ok();
       }
       case 'live.restart': this.hub?.restart(g); return ok();
+      case 'health.run': {
+        const gcH = this.ctx.store.getGuild(g, config.defaultLang);
+        if (!gcH.world) return { status: 409, body: { error: 'world' } };
+        const st = this.settings(g);
+        const ours = await healthOurs(this.ctx, g, gcH.world, st, this.hub?.liveSides(g) ?? { own: [], attackers: [] }, Math.floor(this.now() / 1000));
+        const r = await buildHealth(this.ctx, g, gcH.world, gcH.lang, st, ours, this.now());
+        const sent = b.deliver === true && this.bridge() ? await deliverHealth(this.ctx, this.bridge()!, g, r, st, gcH.lang) : 0;
+        return ok({ flagged: r.rows.length, sent });
+      }
       case 'marks.clear': {
         if (!world) return bad('noWorld', 409);
         const n = store.clearMarks(g, world, null);

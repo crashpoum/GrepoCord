@@ -277,6 +277,13 @@ export const commands = [
     .addStringOption((o) => o.setName('player').setDescription('Player').setRequired(true).setAutocomplete(true))
     .addStringOption(worldOpt),
   new SlashCommandBuilder().setName('admin').setDescription('Open the admin panel (bot admins)').setDMPermission(false),
+
+  // ---- AI helpers (free-tier Gemini queue): answers are always private
+  new SlashCommandBuilder().setName('ask').setDescription('Ask the bot in plain language (private answer)').setDMPermission(false)
+    .addSubcommand((s) => s.setName('map').setDescription('Find towns on the map, e.g. "ghost towns over 5000 points near us"')
+      .addStringOption((o) => o.setName('question').setDescription('Your question about towns on the map').setRequired(true).setMaxLength(300)))
+    .addSubcommand((s) => s.setName('help').setDescription('How-to and server rules, answered from the help and rules text')
+      .addStringOption((o) => o.setName('question').setDescription('Your question').setRequired(true).setMaxLength(300))),
 ];
 
 /** Message actions (right-click a message → Apps). Names may contain spaces; localized in commandJson. */

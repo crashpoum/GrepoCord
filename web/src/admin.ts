@@ -24,10 +24,14 @@ export interface AdminState {
   guests: { id: string; label: string; createdAt: number; expiresAt: number; revoked: boolean }[];
   status: { uptimeSec: number; worldRefreshedAt: number | null; errors: { at: number; msg: string }[]; discord: boolean; publicUrl: string | null; serverNow: number;
     token?: { hasToken: boolean; accessExp: number | null; lastError: string | null; intelChannelId: string | null; source: string | null } };
+  /** Weekly alliance health check: only sent to bot admins and the owner. */
+  health?: { report: HealthReportView | null; error: string | null; day: string | null; ai: boolean } | null;
 }
+interface HealthReportView { at: number; world: string; windowDays: number; inactiveDays: number; members: number; counts: { shrinking: number; inactive: number; losing: number }; note: string; byAi: boolean;
+  rows: { playerId: number; name: string; alliance: string; points: number; delta: number | null; towns: number; townsDelta: number | null; lost: number; idleDays: number | null; flags: string[] }[] }
 
-const SECTIONS = ['Status', 'Alerts', 'Access', 'Linking', 'Sides', 'Live', 'Drawing', 'Sync', 'Trackers', 'Lang', 'Announce', 'Guests', 'Planner', 'Backup', 'Admins', 'Audit'] as const;
-const ICON: Record<(typeof SECTIONS)[number], string> = { Status: '🩺', Alerts: '🚨', Access: '👁️', Linking: '🔗', Sides: '🤝', Live: '📡', Drawing: '✏️', Sync: '🔄', Trackers: '📌', Lang: '🌐', Announce: '📣', Guests: '🎟️', Planner: '🎯', Backup: '💾', Admins: '🛡️', Audit: '📜' };
+const SECTIONS = ['Status', 'Alerts', 'Access', 'Linking', 'Sides', 'Live', 'Drawing', 'Sync', 'Trackers', 'AI', 'Lang', 'Announce', 'Guests', 'Planner', 'Backup', 'Admins', 'Audit'] as const;
+const ICON: Record<(typeof SECTIONS)[number], string> = { Status: '🩺', Alerts: '🚨', Access: '👁️', Linking: '🔗', Sides: '🤝', Live: '📡', Drawing: '✏️', Sync: '🔄', Trackers: '📌', AI: '🤖', Lang: '🌐', Announce: '📣', Guests: '🎟️', Planner: '🎯', Backup: '💾', Admins: '🛡️', Audit: '📜' };
 const ALERT_TYPES: IncomingType[] = ['attack', 'conquest', 'revolt', 'spy', 'support', 'other'];
 
 /** Uptime as "3d 4h" / "4h 12m" / "12m" (no words, same in both languages). */
@@ -123,6 +127,10 @@ export class AdminScreen {
         conquests: { on: this.checked('#tr-conq-on').length > 0, channelId: this.val('tr-conq-ch') || null },
         ghosts: { on: this.checked('#tr-gh-on').length > 0, channelId: this.val('tr-gh-ch') || null, radius: Number(this.val('tr-gh-r')) || 15 },
         ghostList: { on: this.checked('#tr-gl-on').length > 0, channelId: this.val('tr-gl-ch') || null, radius: Math.max(0, Number(this.val('tr-gl-r')) || 0), minPoints: Math.max(0, Number(this.val('tr-gl-min')) || 0) } } });
+      case 'saveAi': return void this.saveSettings({ ai: { health: {
+        on: this.checked('#hc-on').length > 0, channelId: this.val('hc-ch') || null, dm: this.checked('#hc-dm').length > 0,
+        inactiveDays: Number(this.val('hc-idle')) || 3, weekday: Number(this.val('hc-day')), hour: Number(this.val('hc-hour')) }, rules: this.val('ai-rules') } });
+      case 'healthRun': return void this.act('health.run', { deliver: d.deliver === '1' });
       case 'lang': return void this.act('lang.set', { lang: d.lang });
       case 'announce': {
         const at = this.val('an-at');
@@ -208,7 +216,7 @@ export class AdminScreen {
     const chSel = (id: string, cur: string | null) => `<select id="${id}"><option value="">${esc(L('admChannelNone'))}</option>${s.channels.map((c) => `<option value="${c.id}"${c.id === cur ? ' selected' : ''}>#${esc(c.name)}</option>`).join('')}</select>${s.channels.length ? '' : `<span class="muted small">${esc(L('admNoChannels'))}</span>`}`;
     const featLabel = (f: FeatureId) => L((
       { live: 'admFeatLive', map: 'admFeatMap', mini: 'admFeatMini', troops: 'admVisTroops', alerts: 'admVisAlerts', ops: 'admVisOps', teams: 'admVisTeams', help: 'admFeatHelp',
-        draw: 'admFeatDraw', pins: 'admFeatPins', ruler: 'admFeatRuler', range: 'admFeatRange', heatmap: 'admFeatHeatmap', movements: 'admFeatMovements', refresh: 'admFeatRefresh' } as const
+        draw: 'admFeatDraw', pins: 'admFeatPins', ruler: 'admFeatRuler', range: 'admFeatRange', heatmap: 'admFeatHeatmap', movements: 'admFeatMovements', refresh: 'admFeatRefresh', ask: 'admFeatAsk' } as const
     )[f]);
     const save = (a: string) => `<div class="adm-act"><button class="btn small" data-a="${a}">${esc(L('admSave'))}</button></div>`;
     const userName = (u: string, n: string | null) => `${n ? `<b>${esc(n)}</b> ` : ''}<span class="muted small mono">${esc(u)}</span>`;
@@ -309,6 +317,29 @@ export class AdminScreen {
         return `${row('board', 'admTrBoard', tr.board.on, tr.board.channelId)}${row('conq', 'admTrConquests', tr.conquests.on, tr.conquests.channelId)}
           ${row('gh', 'admTrGhosts', tr.ghosts.on, tr.ghosts.channelId, `<label class="small">${esc(L('admTrRadius'))} <input id="tr-gh-r" type="number" min="1" max="60" value="${tr.ghosts.radius}" style="width:5em"></label>`)}
           ${row('gl', 'admTrGhostList', tr.ghostList.on, tr.ghostList.channelId, `<label class="small">${esc(L('admTrRadius'))} <input id="tr-gl-r" type="number" min="0" max="200" value="${tr.ghostList.radius}" style="width:5em"></label> <label class="small">${esc(L('admTrMinPts'))} <input id="tr-gl-min" type="number" min="0" max="50000" step="100" value="${tr.ghostList.minPoints}" style="width:6em"></label><p class="muted small">${esc(L('admTrGhostListHint'))}</p>`)}${save('saveTrackers')}`;
+      }
+      case 'AI': {
+        const h = st.ai.health, hs = s.health;
+        const days = [1, 2, 3, 4, 5, 6, 0].map((n) => `<option value="${n}"${n === h.weekday ? ' selected' : ''}>${esc(L(`admDay${n}` as 'admDay0'))}</option>`).join('');
+        const rep = hs?.report;
+        const sign = (n: number | null) => (n === null ? '—' : `${n > 0 ? '+' : ''}${n.toLocaleString()}`);
+        const flag: Record<string, string> = { shrinking: '📉', inactive: '💤', losing: '🏚️' };
+        const table = rep && rep.rows.length ? `<table class="adm-t adm-health"><thead><tr><th>${esc(L('admHcPlayer'))}</th><th>${esc(L('admHcPts'))}</th><th>${esc(L('admHcTowns'))}</th><th>${esc(L('admHcLost'))}</th><th>${esc(L('admHcIdle'))}</th><th></th></tr></thead><tbody>
+          ${rep.rows.map((r) => `<tr><td><b>${esc(r.name)}</b> <span class="muted small">${esc(r.alliance)}</span></td><td class="${(r.delta ?? 0) < 0 ? 'neg' : ''}">${sign(r.delta)}</td><td>${r.towns}${r.townsDelta ? ` <span class="muted small">(${r.townsDelta > 0 ? '+' : ''}${r.townsDelta})</span>` : ''}</td><td>${r.lost || ''}</td><td>${r.idleDays !== null && r.flags.includes('inactive') ? `${r.idleDays}d` : ''}</td><td>${r.flags.map((f) => flag[f] ?? '').join(' ')}</td></tr>`).join('')}</tbody></table>` : '';
+        const report = rep ? `<div class="adm-hc"><p><b>${esc(L('admHcLast', { t: '' }))}</b>${when(rep.at)} · ${esc(L('admHcCounts', { m: rep.members, s: rep.counts.shrinking, i: rep.counts.inactive, l: rep.counts.losing }))} <span class="muted small">(${esc(L(rep.byAi ? 'admHcByAi' : 'admHcByTpl'))})</span></p>
+          <p class="adm-hc-note">${esc(rep.note)}</p>${table}</div>` : `<p class="muted small">${esc(L('admHcNone'))}</p>`;
+        return `<p class="muted small">${esc(L(hs?.ai ? 'admAiOn' : 'admAiOff'))}</p>
+          <h4>🩺 ${esc(L('admHcTitle'))}</h4><p class="muted small">${esc(L('admHcHint'))}</p>
+          <div class="adm-form"><label class="chk"><input type="checkbox" id="hc-on"${h.on ? ' checked' : ''}>${esc(L('admHcOn'))}</label>
+          <label>${esc(L('admHcChannel'))}${chSel('hc-ch', h.channelId)}</label>
+          <label class="chk"><input type="checkbox" id="hc-dm"${h.dm ? ' checked' : ''}>${esc(L('admHcDm'))}</label>
+          <label>${esc(L('admHcIdleDays'))}<input id="hc-idle" type="number" min="1" max="30" value="${h.inactiveDays}"></label>
+          <label>${esc(L('admHcWhen'))}<span class="adm-inline"><select id="hc-day">${days}</select><input id="hc-hour" type="number" min="0" max="23" value="${h.hour}" style="width:5em"></span></label></div>
+          ${hs?.error ? `<p class="err small">${esc(hs.error)}</p>` : ''}
+          <div class="adm-act"><button class="btn small ghost" data-a="healthRun">▶ ${esc(L('admHcRun'))}</button><button class="btn small ghost" data-a="healthRun" data-deliver="1">📨 ${esc(L('admHcRunSend'))}</button></div>
+          ${report}
+          <h4>📜 ${esc(L('admRulesTitle'))}</h4><p class="muted small">${esc(L('admRulesHint'))}</p>
+          <div class="adm-form"><textarea id="ai-rules" rows="8" maxlength="8000" placeholder="${esc(L('admRulesPh'))}">${esc(st.ai.rules)}</textarea></div>${save('saveAi')}`;
       }
       case 'Lang': return `<p class="muted small">${esc(L('admLangHint'))}</p><div class="adm-act"><button class="btn small ${s.guild.lang === 'en' ? 'on' : 'ghost'}" data-a="lang" data-lang="en">English</button><button class="btn small ${s.guild.lang === 'el' ? 'on' : 'ghost'}" data-a="lang" data-lang="el">Ελληνικά</button></div>`;
       case 'Announce': {

@@ -13,6 +13,7 @@ import { AlertsScreen } from './alerts.js';
 import { OpsScreen } from './ops.js';
 import { AdminScreen } from './admin.js';
 import { HelpScreen } from './help.js';
+import { MapAsk, mountHelpAsk } from './ask.js';
 import { MiniScreen } from './mini.js';
 import { TeamsScreen, type TeamDetail, type TeamsListView } from './teams.js';
 import { SIDE_COLOR } from './geo.js';
@@ -22,7 +23,7 @@ import type { TownPanel } from '../../src/web/townPanel.js';
 
 declare global { interface Window { __GC?: { clientId: string; oauth: boolean; lang: WebLang } } }
 interface Me { user: string | null; guildId: string; guild: string | null; world: string | null; lang: WebLang; me: number | null; exp: number; units: Record<string, string>; error: string | null;
-  tabs?: { live?: boolean; map?: boolean; mini?: boolean; troops?: boolean; alerts?: boolean; ops?: boolean; teams?: boolean; help?: boolean; admin?: boolean; guest?: boolean; owner?: boolean; captain?: boolean; draw?: boolean; pins?: boolean; ruler?: boolean; range?: boolean; heatmap?: boolean; movements?: boolean; refresh?: boolean; link?: string }; colors?: { own: string | null; ally: string | null; enemy: string | null }; planner?: { windowMin: number; timezone: string } }
+  tabs?: { live?: boolean; map?: boolean; mini?: boolean; troops?: boolean; alerts?: boolean; ops?: boolean; teams?: boolean; help?: boolean; admin?: boolean; guest?: boolean; owner?: boolean; captain?: boolean; draw?: boolean; pins?: boolean; ruler?: boolean; range?: boolean; heatmap?: boolean; movements?: boolean; refresh?: boolean; ask?: boolean; link?: string }; colors?: { own: string | null; ally: string | null; enemy: string | null }; planner?: { windowMin: number; timezone: string } }
 
 const cfg = window.__GC ?? { clientId: '', oauth: false, lang: 'en' as WebLang };
 const app = document.getElementById('app')!;
@@ -38,6 +39,9 @@ const ALL_TABS: Tab[] = ['live', 'map', 'troops', 'alerts', 'ops', 'teams', 'hel
 const TAB_ICON: Record<Tab, string> = { live: '📡', map: '🗺️', troops: '🛡️', alerts: '🚨', ops: '🎯', teams: '🚩', help: '❓', admin: '⚙️', mini: '📱' };
 const TAB_KEY: Record<Tab, WebKey> = { live: 'tabLive', map: 'tabMap', troops: 'tabTroops', alerts: 'tabAlerts', ops: 'tabOps', teams: 'tabTeams', help: 'tabHelp', admin: 'tabAdmin', mini: 'tabMini' };
 const pathTab = location.pathname.split('/')[1] as Tab;
+/** Discord /ask "show on map" link: /map?hl=<id> (read once, then dropped from the address bar). */
+let pendingHl: string | null = (() => { const v = new URLSearchParams(location.search).get('hl'); return v && /^[\w-]{4,24}$/.test(v) ? v : null; })();
+let mapAsk: MapAsk | null = null;
 let tab: Tab = ALL_TABS.includes(pathTab) ? pathTab : 'live';
 /** Phones opening the plain dashboard get the mini view first (the full view is one tap away). */
 const narrow = () => window.matchMedia?.('(max-width: 600px)').matches ?? false;
@@ -158,6 +162,7 @@ function switchTab(t: Tab) {
   if (!tabs().includes(t)) t = tabs()[0] ?? 'live';
   tab = t;
   if (!inActivity) history.replaceState(null, '', `/${t}`);
+  mapAsk?.destroy(); mapAsk = null;
   drawLayer?.destroy(); drawLayer = null; pinLayer?.destroy(); pinLayer = null; mapView?.destroy(); mapView = null;
   liveScreen?.destroy(); liveScreen = null;
   troopsScreen?.destroy(); troopsScreen = null;
@@ -226,6 +231,10 @@ async function startMap() {
     (window as unknown as { __gcDraw?: DrawLayer }).__gcDraw = drawLayer;
     (window as unknown as { __gcMap?: MapView }).__gcMap = mapView;
     void wireTeamMap(mapView, v);
+    if (!f?.guest && f?.ask !== false) {
+      mapAsk = new MapAsk(v, mapView, { L, esc, lang, units: me.units, post: apiPost, get: <T,>(p: string) => api<T>(p) });
+      if (pendingHl) { const id = pendingHl; pendingHl = null; void mapAsk.highlight(id); }
+    }
     const needLive = !f?.guest && (f?.movements !== false || f?.heatmap !== false || f?.live !== false || f?.mini !== false);
     if (!lastLive && needLive) void pollLive();
     if (lastLive) mapView.setCommands(lastLive.commands);
@@ -367,6 +376,7 @@ function startHelp() {
   const v = document.getElementById('view')!;
   v.style.overflow = 'auto';
   helpScreen = new HelpScreen(v, { L, esc, lang, units: me.units });
+  if (!me.tabs?.guest && me.tabs?.ask !== false) mountHelpAsk(v, { L, esc, lang, units: me.units, post: apiPost });
 }
 function startAdmin() {
   const v = document.getElementById('view')!;

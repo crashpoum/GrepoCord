@@ -30,11 +30,12 @@ import { PinsService, type PinsResult } from './pins.js';
 import type { PinOp } from './pinsCore.js';
 import type { IncomingCmd, SyncOp } from './syncFeeds.js';
 import { GgService, ggCorsHeaders, ggSend, readGgBody } from './ggTroops.js';
-import { mapSides } from './mapData.js';
 import { unitName } from '../bot/warPoster.js';
 import { UNIT_EN } from '../planner.js';
 import { classifyError, logError } from '../bot/errors.js';
 import { LiveHub } from './live.js';
+import { guildMapSides } from './sides.js';
+import { AskService } from '../ai/ask.js';
 import { buildMapPayload } from './mapData.js';
 import { authorizeUrl, bearer, check, discordGet, exchangeCode, issueSession, keyId, OAuthError, readCookie, sessionCookie, sign, verify, webSecret, type DiscordGuild, type DiscordUser, type WebSession } from './auth.js';
 import { termsPage, privacyPage, messagePage, pickerPage } from './pages.js';
@@ -61,7 +62,7 @@ export interface BotGuilds {
   manager?(guildId: string, userId: string): Promise<boolean>;
   diag?(): string;
 }
-export interface WebDeps { ctx: Ctx; guilds: BotGuilds; secret: string; staticDir?: string | null; fetchImpl?: typeof fetch; hub?: LiveHub; islands?: IslandCache; gpcdn?: GpCdn; marks?: MarksService; pins?: PinsService; gg?: GgService; admin?: AdminService; teams?: TeamsService; now?: () => number }
+export interface WebDeps { ctx: Ctx; guilds: BotGuilds; secret: string; staticDir?: string | null; fetchImpl?: typeof fetch; hub?: LiveHub; islands?: IslandCache; gpcdn?: GpCdn; marks?: MarksService; pins?: PinsService; gg?: GgService; admin?: AdminService; teams?: TeamsService; ask?: AskService; now?: () => number }
 /** Tabs of the single-page app (also the /go/<tab> personal-link targets). */
 export const APP_TABS = ['live', 'map', 'troops', 'alerts', 'ops', 'teams', 'help', 'admin', 'mini'] as const;
 export type AppTab = (typeof APP_TABS)[number];
@@ -141,16 +142,8 @@ export function createWebApp(deps: WebDeps) {
   let hub: LiveHub;
   /** Own + allies + enemies for the map and the live in/out split (see mapSides for the fallbacks). */
   const admin = deps.admin ?? new AdminService(ctx, secret, now);
-  const sidesOf = (g: string, snap: Awaited<ReturnType<typeof ctx.worlds.ensure>>) => {
-    const explicit = ctx.store.getWarSides(g, snap.world);
-    const own = admin.settings(g).ownAlliances;
-    const live = hub?.liveSides(g) ?? { own: [], attackers: [] };
-    return mapSides(snap, {
-      explicitOurs: explicit.ours, explicitEnemies: explicit.enemies, explicitOwn: own, now: Math.floor(now() / 1000),
-      linkedPlayers: ctx.store.linksForGuild(g).filter((l) => l.world === snap.world).map((l) => l.playerId),
-      roleAlliances: [...ctx.store.getAllianceRoles(g).keys()], liveOwn: live.own, liveAttackers: live.attackers,
-    });
-  };
+  const sidesOf = (g: string, snap: Awaited<ReturnType<typeof ctx.worlds.ensure>>) =>
+    guildMapSides(ctx, g, snap, admin.settings(g).ownAlliances, hub?.liveSides(g) ?? { own: [], attackers: [] }, Math.floor(now() / 1000));
   hub = deps.hub ?? new LiveHub(ctx, async (g, w) => { const sd = sidesOf(g, await ctx.worlds.ensure(w)); return { friendly: [...sd.ours, ...sd.allies], enemies: sd.enemies }; });
   const islands = deps.islands ?? new IslandCache(fetchImpl, now);
   const gpcdn = deps.gpcdn ?? new GpCdn(fetchImpl, now);
@@ -164,6 +157,7 @@ export function createWebApp(deps: WebDeps) {
     settings: (g) => admin.settings(g),
     friendly: (g, snap) => { const sd = sidesOf(g, snap); return [...sd.ours, ...sd.allies]; },
   });
+  const ask = deps.ask ?? new AskService(ctx, { now, rules: (g) => admin.settings(g).ai.rules, sides: async (g, w) => sidesOf(g, await ctx.worlds.ensure(w)) });
   hub.guildOpts = (g) => admin.settings(g).live;
   admin.hub = hub; admin.marks = marks; admin.gg = gg;
   // Admin settings: optionally require a linked player before sync data is accepted; new incoming attacks → alerts channel.
@@ -222,8 +216,8 @@ export function createWebApp(deps: WebDeps) {
   }
   const secureCookie = (req: http.IncomingMessage) => config.publicUrl.startsWith('https://') || String(req.headers['x-forwarded-proto'] ?? '').split(',')[0].trim() === 'https';
   /** Store the session in a cookie and send the browser to the clean page URL (no token left in the address bar). */
-  const login = (req: http.IncomingMessage, res: Res, token: string, exp: number, tab: string) => {
-    res.writeHead(302, { Location: `/${isTab(tab) ? tab : 'live'}`, 'Set-Cookie': sessionCookie(token, (exp - now()) / 1000, secureCookie(req)), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+  const login = (req: http.IncomingMessage, res: Res, token: string, exp: number, tab: string, hl: string | null = null) => {
+    res.writeHead(302, { Location: `/${isTab(tab) ? tab : 'live'}${hl && tab === 'map' && /^[\w-]{4,24}$/.test(hl) ? `?hl=${hl}` : ''}`, 'Set-Cookie': sessionCookie(token, (exp - now()) / 1000, secureCookie(req)), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
     res.end();
   };
 
@@ -394,7 +388,7 @@ export function createWebApp(deps: WebDeps) {
       await botIn(r.v.g);
       const m = guilds.member ? await guilds.member(r.v.g, r.v.u).catch(() => 'unknown' as Presence) : 'unknown';
       if (m === 'no') { log.warn(`web: link for user ${r.v.u} refused: no longer a member of ${r.v.g}`); return html(res, 403, linkPage(gl, t(gl, 'web.err.left'))); }
-      return login(req, res, url.searchParams.get('t')!, r.v.exp, go[1]);
+      return login(req, res, url.searchParams.get('t')!, r.v.exp, go[1], url.searchParams.get('hl'));
     }
     if (req.method === 'GET' && p === '/logout') {
       res.writeHead(302, { Location: '/', 'Set-Cookie': sessionCookie('', 0, secureCookie(req)), 'Cache-Control': 'no-store' });
@@ -428,7 +422,7 @@ export function createWebApp(deps: WebDeps) {
       const isMarksWrite = req.method === 'POST' && /^\/api\/marks(?:\/delete|\/clear)?$/.test(p);
       const isPinsWrite = req.method === 'POST' && /^\/api\/pins(?:\/update|\/delete)?$/.test(p);
       const isTeamsWrite = req.method === 'POST' && p === '/api/teams';
-      const isWrite = isMarksWrite || isPinsWrite || isTeamsWrite || (req.method === 'POST' && (p === '/api/live/refresh' || p === '/api/admin/action'));
+      const isWrite = isMarksWrite || isPinsWrite || isTeamsWrite || (req.method === 'POST' && (p === '/api/live/refresh' || p === '/api/admin/action' || p === '/api/ask/map' || p === '/api/ask/help'));
       if (req.method !== 'GET' && !isWrite) return json(res, 405, { error: 'method' });
       // Writes need a custom header: a cross-site form/page can't send it without a CORS preflight we never grant (CSRF).
       if (isWrite && req.headers['x-gc'] !== '1') return json(res, 403, { error: 'missing header' });
@@ -612,6 +606,34 @@ export function createWebApp(deps: WebDeps) {
         }
         return json(res, 200, { ...gg.feedView(sv[1] as 'incoming' | 'ops', s.g, world, s.u), planner: admin.settings(s.g).planner }, req);
       }
+      // ---- Ask (AI): map questions (needs the map + ask rows of the access matrix), rules/FAQ (help + ask). Private answers.
+      if (p === '/api/ask/map' || p === '/api/ask/help') {
+        const vw = await viewer();
+        const kind = p.endsWith('map') ? 'map' : 'help';
+        if (s.k === 'guest' || !admin.can('ask', vw, s.g) || !admin.can(kind, vw, s.g)) return deny();
+        if (req.method !== 'POST') return json(res, 405, { error: 'method' });
+        let body: Record<string, unknown>;
+        try { body = (await readBody(req, 4096)) as Record<string, unknown>; } catch { return json(res, 413, { error: 'too large' }); }
+        try {
+          if (kind === 'map') {
+            const r = await ask.map(s.g, s.u, String(body.q ?? ''), lang);
+            const missing = r.answer.missing ? t(lang, `ask.missing.${r.answer.missing.kind}` as never, { q: r.answer.missing.q }) : null;
+            return json(res, 200, { summary: r.summary, total: r.answer.total, missing, rows: r.answer.rows, highlightId: r.highlightId });
+          }
+          const r = await ask.help(s.g, s.u, String(body.q ?? ''), lang);
+          return json(res, 200, { known: r.known, answer: r.answer, aiOff: r.aiOff, sources: r.sources.map((x) => ({ title: x.title, source: x.source })), related: r.related.map((x) => ({ title: x.title, body: x.body.slice(0, 400), source: x.source })) });
+        } catch (e) {
+          const c = classifyError(e);
+          if (!c.expected) logError(`ask ${kind}`, e, c);
+          return json(res, c.key === 'ask.cooldown' ? 429 : 400, { error: t(lang, c.key, c.vars) });
+        }
+      }
+      if (p === '/api/ask/hl' && req.method === 'GET') {
+        if (s.k === 'guest' || !admin.can('map', await viewer(), s.g)) return deny();
+        const h = ask.highlight(s.g, url.searchParams.get('id') ?? '');
+        if (!h || h.world !== ctx.store.getGuild(s.g).world) return json(res, 404, { error: t(lang, 'ask.hlGone') });
+        return json(res, 200, { townIds: h.townIds, label: h.label });
+      }
       if (p === '/api/islands') {
         if (s.k !== 'guest' && !admin.can('map', await viewer(), s.g)) return deny();
         return islandsPayload(s, req, res);
@@ -629,7 +651,7 @@ export function createWebApp(deps: WebDeps) {
       else res.end();
     });
   };
-  return { handler, hub, marks, admin, gg, teams };
+  return { handler, hub, marks, admin, gg, teams, ask };
 }
 
 export function startWebServer(ctx: Ctx, guilds: BotGuilds) {
@@ -646,7 +668,7 @@ export function startWebServer(ctx: Ctx, guilds: BotGuilds) {
     log.info(`web: live window on :${config.webPort}${config.publicUrl ? ` (public ${config.publicUrl})` : ''}; Activity app ${config.activityClientId ? 'configured' : 'not configured'}${findStaticDir() ? '' : ' — WARNING: web bundle missing'}`);
   });
   server.on('error', (e) => log.error('web server error', e));
-  return { secret, hub: app.hub, admin: app.admin, gg: app.gg, marks: app.marks, close: () => { stopWatch(); app.hub.stop(); app.marks.stop(); server.close(); } };
+  return { secret, hub: app.hub, admin: app.admin, gg: app.gg, marks: app.marks, ask: app.ask, close: () => { stopWatch(); app.hub.stop(); app.marks.stop(); server.close(); } };
 }
 
 /**

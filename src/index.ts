@@ -65,7 +65,7 @@ const web = config.webEnabled
   : null;
 if (!web) log.info('web: live window disabled (set PUBLIC_URL and/or ACTIVITY_CLIENT_ID to enable)');
 sinks.push((line) => noteError(line));
-if (web) { runtime.hub = web.hub; runtime.admin = web.admin; runtime.gg = web.gg; }
+if (web) { runtime.hub = web.hub; runtime.admin = web.admin; runtime.gg = web.gg; runtime.ask = web.ask; }
 if (!config.ownerUserIds.length) log.info('admin panel: OWNER_USER_ID not set, nobody can open /admin yet');
 
 // Discord bridge for the web app and trackers (REST lookups only; no privileged gateway intents).
@@ -83,6 +83,9 @@ runtime.bridge = {
       await ch.messages.edit(messageId, payload as never);
       return true;
     } catch (e) { if (discordNo(e, [10008, 10003])) return false; throw e; }
+  },
+  async dm(userId, payload) {
+    try { const u = await client.users.fetch(userId); await u.send(payload as never); return true; } catch { return false; }
   },
   async memberRoles(guildId, userId) {
     const g = client.guilds.cache.get(guildId);

@@ -119,6 +119,7 @@ CREATE TABLE IF NOT EXISTS op_team_targets (
 CREATE INDEX IF NOT EXISTS op_team_targets_team ON op_team_targets (team_id);
 -- v1.6: ghost towns list tracker (since when a town has no owner, when the bot saw it happen), alert message edits.
 CREATE TABLE IF NOT EXISTS ghost_towns (world TEXT NOT NULL, town_id INTEGER NOT NULL, since INTEGER, was_player TEXT NOT NULL DEFAULT '', PRIMARY KEY (world, town_id));
+CREATE TABLE IF NOT EXISTS ask_highlights (id TEXT PRIMARY KEY, guild_id TEXT NOT NULL, user_id TEXT NOT NULL, world TEXT NOT NULL, town_ids TEXT NOT NULL, label TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS alert_msgs (guild_id TEXT NOT NULL, channel_id TEXT NOT NULL, message_id TEXT NOT NULL, world TEXT NOT NULL, player_name TEXT NOT NULL,
   role_id TEXT, cmds_json TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (guild_id, message_id));
 `;
@@ -322,6 +323,20 @@ export class Store implements FileStore {
     return fresh;
   }
   /** Remember a posted alert message and its commands so a later prediction can be added by editing it. */
+  // ---- /ask map results: a short id the "show on map" link carries (town ids stay server-side; kept 24 h)
+  saveAskHighlight(h: { id: string; guildId: string; userId: string; world: string; townIds: number[]; label: string; at: number }) {
+    this.db.prepare('DELETE FROM ask_highlights WHERE created_at < ?').run(h.at - 86_400_000);
+    this.db.prepare('INSERT OR REPLACE INTO ask_highlights (id, guild_id, user_id, world, town_ids, label, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(h.id, h.guildId, h.userId, h.world, JSON.stringify(h.townIds.slice(0, 200)), h.label.slice(0, 300), h.at);
+  }
+  askHighlight(guildId: string, id: string, now: number): { world: string; townIds: number[]; label: string; userId: string } | null {
+    const r = this.db.prepare('SELECT * FROM ask_highlights WHERE id = ? AND guild_id = ? AND created_at >= ?').get(id, guildId, now - 86_400_000) as Record<string, unknown> | undefined;
+    if (!r) return null;
+    let ids: number[] = [];
+    try { ids = (JSON.parse(String(r.town_ids)) as unknown[]).map(Number).filter((n) => Number.isInteger(n)); } catch { ids = []; }
+    return { world: String(r.world), townIds: ids, label: String(r.label), userId: String(r.user_id) };
+  }
+
   saveAlertMsg(m: { guildId: string; channelId: string; messageId: string; world: string; playerName: string; roleId: string | null; cmdsJson: string; at: number }) {
     this.db.prepare(`INSERT INTO alert_msgs (guild_id, channel_id, message_id, world, player_name, role_id, cmds_json, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(guild_id, message_id) DO UPDATE SET cmds_json = excluded.cmds_json`).run(m.guildId, m.channelId, m.messageId, m.world, m.playerName, m.roleId, m.cmdsJson, m.at);
