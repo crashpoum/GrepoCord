@@ -18,7 +18,9 @@ export const HOSTILE_TYPES = new Set<IncomingType>(['attack', 'revolt', 'conques
  * (types only: the top predicted group); `groups` is the full ranked list of candidate groups with a percentage.
  */
 export interface PredGroup { pct: number; units: string[] }
-export interface Prediction { kind?: string; units?: string | UnitMap | string[]; groups?: PredGroup[]; conf?: number; note?: string }
+export interface Prediction { kind?: string; units?: string | UnitMap | string[]; groups?: PredGroup[]; conf?: number; note?: string;
+  /** Set by the server when it guessed from the travel time (no client prediction); never accepted from the client. */
+  guess?: boolean }
 export interface IncomingCmd {
   id: string; town_id: number; town_n: string; type: IncomingType; arrival: number;
   from_town_id?: number; from_town_n?: string; from_player_id?: number; from_player?: string; from_alliance?: string;

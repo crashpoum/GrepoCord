@@ -384,6 +384,8 @@ h3 .sx-count { margin-left:6px; }
 .sx-u b { font-size:12px; }
 .sx-utext { font-size:12px; color:var(--muted); }
 .sx-note { font-size:11px; color:var(--warn); }
+.sx-guess { font-size:11px; padding:1px 6px; border-radius:999px; border:1px dashed var(--muted, #8a8f98); color:var(--muted, #8a8f98); }
+.sx-pred.is-guess .sx-grp { opacity:.85; }
 .sx-warn { background:rgba(254,231,92,.1); border:1px solid rgba(254,231,92,.35); border-radius:6px; padding:6px 10px; margin:6px 0; font-size:13px; }
 .sx-chip { display:inline-flex; gap:4px; align-items:center; background:var(--panel2); border-radius:10px; padding:1px 8px; font-size:12px; margin:2px; }
 .sx-chip.stale { color:var(--warn); }

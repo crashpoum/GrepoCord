@@ -28,7 +28,7 @@ import { GpCdn } from './gpcdn.js';
 import { MarksService, type MarksResult } from './marks.js';
 import { PinsService, type PinsResult } from './pins.js';
 import type { PinOp } from './pinsCore.js';
-import type { SyncOp } from './syncFeeds.js';
+import type { IncomingCmd, SyncOp } from './syncFeeds.js';
 import { GgService, ggCorsHeaders, ggSend, readGgBody } from './ggTroops.js';
 import { mapSides } from './mapData.js';
 import { unitName } from '../bot/warPoster.js';
@@ -44,6 +44,7 @@ import type { Viewer } from '../admin/settings.js';
 import { dispatchIncomingAlerts } from '../bot/alerts.js';
 import { townPanel } from './townPanel.js';
 import { TeamsService, type TeamsResult } from './teams.js';
+import { mapSpeedsFromInfo, withUnitGuesses } from './unitGuess.js';
 
 export type Presence = 'yes' | 'no' | 'unknown';
 /**
@@ -596,6 +597,15 @@ export function createWebApp(deps: WebDeps) {
         const tab = sv[1] === 'troops' ? 'troops' : sv[1] === 'incoming' ? 'alerts' : 'ops';
         if (!admin.can(tab, await viewer(), s.g)) return deny();
         if (sv[1] === 'troops') return json(res, 200, gg.view(s.g, world, s.u), req);
+        if (sv[1] === 'incoming') {
+          // Commands without a client prediction get a travel-time guess (labelled as a guess) from cached world data.
+          const fv = gg.feedView<IncomingCmd>('incoming', s.g, world, s.u);
+          const snapI = ctx.worlds?.get(world);
+          const wi = snapI ? await getWorldInfo(world, ctx.store, fetchImpl).catch(() => null) : null;
+          const xy = (id: number) => { const tw = snapI?.towns.get(id); return tw ? { ix: tw.islandX, iy: tw.islandY } : undefined; };
+          const players = wi ? fv.players.map((pl) => ({ ...pl, items: withUnitGuesses(pl.items, xy, mapSpeedsFromInfo(wi)) })) : fv.players;
+          return json(res, 200, { ...fv, players, planner: admin.settings(s.g).planner }, req);
+        }
         return json(res, 200, { ...gg.feedView(sv[1] as 'incoming' | 'ops', s.g, world, s.u), planner: admin.settings(s.g).planner }, req);
       }
       if (p === '/api/islands') {

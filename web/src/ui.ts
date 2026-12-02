@@ -59,13 +59,14 @@ const KIND_KEY: Record<string, WebKey> = { colo: 'kindColo', naval: 'kindNaval',
 export function predHtml(p: Prediction | undefined, units: Record<string, string>, L: Lf, esc: Esc): string {
   if (!p) return '';
   const parts: string[] = [];
+  if (p.guess) parts.push(`<span class="sx-guess" title="${esc(L('alertsGuessTip'))}">${esc(L('alertsGuess'))}</span>`);
   if (p.kind) parts.push(`<span class="sx-kind k-${esc(p.kind)}">${esc(KIND_KEY[p.kind] ? L(KIND_KEY[p.kind]) : p.kind)}</span>`);
   if (p.groups?.length) {
     parts.push(`<span class="sx-groups">${p.groups.map((g) => `<span class="sx-grp"><i class="sx-pct" style="--p:${Math.round(g.pct)}%">${Math.round(g.pct)}%</i>${unitsAny(g.units, units, esc, 18)}</span>`).join('')}</span>`);
   } else if (p.units) parts.push(unitsAny(p.units, units, esc, 18));
   if (typeof p.conf === 'number') parts.push(`<span class="muted small">${esc(L('alertsConf', { n: Math.round(p.conf * 100) }))}</span>`);
   if (p.note) parts.push(`<span class="sx-note">${esc(p.note)}</span>`);
-  return `<div class="sx-pred">${parts.join('')}</div>`;
+  return `<div class="sx-pred${p.guess ? ' is-guess' : ''}">${parts.join('')}</div>`;
 }
 
 /** Refresh `[data-recv]` age labels (ms) without rebuilding the list. */
