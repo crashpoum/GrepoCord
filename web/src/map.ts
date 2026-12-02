@@ -408,7 +408,7 @@ export class MapView {
         const cx = (x1 + x2) / 2 + nx * curve, cy = (y1 + y2) / 2 + ny * curve;
         const urgent = cmd.arrival - nowS < 900;
         const isSup = /support/i.test(cmd.type);
-        const col = cmd.side === 'in' ? (isSup ? '#22c7c7' : SIDE_COLOR.enemy) : cmd.side === 'out' ? '#4ade80' : '#cbd5e1';
+        const col = cmd.esup ? '#b56be0' : cmd.side === 'in' ? (isSup ? '#22c7c7' : SIDE_COLOR.enemy) : cmd.side === 'out' ? '#4ade80' : '#cbd5e1';
         c.strokeStyle = col; c.fillStyle = col;
         c.globalAlpha = cmd.ret ? 0.5 : urgent ? 0.95 : 0.72;
         c.lineWidth = urgent && !cmd.ret ? 2.3 : 1.6;

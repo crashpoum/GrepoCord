@@ -7,13 +7,15 @@ export interface Sel { values: string[]; include: boolean }
 export interface ViewFilters {
   text: string; towns: Sel; players: Sel; alliances: Sel; uploaders: Sel; target: number | null; units: string[];
   returns: boolean; support: boolean; outgoing: boolean; other: boolean;
+  /** Enemy supports / reinforcements: shown (own toggle, independent of support/side toggles) and "only these". */
+  esup: boolean; esupOnly: boolean;
 }
 export interface SavedView { id: string; name: string; f: ViewFilters; group: Group }
 export interface ViewState { v: 1; active: string; views: SavedView[] }
 
 export const DEFAULT_ID = 'default';
 const sel = (): Sel => ({ values: [], include: true });
-export const emptyFilters = (): ViewFilters => ({ text: '', towns: sel(), players: sel(), alliances: sel(), uploaders: sel(), target: null, units: [], returns: true, support: true, outgoing: true, other: true });
+export const emptyFilters = (): ViewFilters => ({ text: '', towns: sel(), players: sel(), alliances: sel(), uploaders: sel(), target: null, units: [], returns: true, support: true, outgoing: true, other: true, esup: true, esupOnly: false });
 export const initialViews = (): ViewState => ({ v: 1, active: DEFAULT_ID, views: [{ id: DEFAULT_ID, name: '', f: emptyFilters(), group: 'none' }] });
 
 const GROUPS: Group[] = ['none', 'target', 'attacker', 'ours'];
@@ -26,6 +28,7 @@ const cleanFilters = (x: unknown): ViewFilters => {
     text: typeof o.text === 'string' ? o.text.slice(0, 100) : '', towns: cleanSel(o.towns), players: cleanSel(o.players), alliances: cleanSel(o.alliances), uploaders: cleanSel(o.uploaders),
     target: typeof o.target === 'number' && Number.isFinite(o.target) ? o.target : null, units: strs(o.units),
     returns: o.returns ?? e.returns, support: o.support ?? e.support, outgoing: o.outgoing ?? e.outgoing, other: o.other ?? e.other,
+    esup: typeof o.esup === 'boolean' ? o.esup : e.esup, esupOnly: o.esupOnly === true,
   };
 };
 /** Parse stored JSON defensively (old/garbled data → defaults; the Default view always exists and comes first). */

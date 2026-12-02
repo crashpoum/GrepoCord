@@ -8,9 +8,16 @@ export interface LiveCommand { id: string; type: string; sub: string; arrival: n
   deleted: boolean;
   /** Spy commands carry the silver paid instead of units. */
   silver: number | null;
+  /**
+   * Enemy support / reinforcement: a support (not returning) sent by the enemy side, or by anyone outside our side into an
+   * enemy town (ours/pacts/enemies lists). Only what the shared command lists already contain.
+   */
+  esup?: boolean;
 }
 export interface LiveIntel { townId: number | null; town: string; player: string; alliance: string; date: string; units: [string, number][] }
-export interface LiveTeam { key: string; name: string; commands: number; players: number }
+export interface LiveTeam { key: string; name: string; commands: number; players: number;
+  /** GrepoData's own flag: false while the team has no active commands (kept, shown as quiet). */
+  active?: boolean }
 export interface LiveView {
   world: string | null; updatedAt: number | null; pollSeconds: number; teams: LiveTeam[]; commands: LiveCommand[]; intel: LiveIntel[];
   conquests: { townId: number | null; town: string; player: string; alliance: string; by: string; date: string }[];
@@ -22,6 +29,8 @@ export type LiveProblem = 'token' | 'refresh' | 'noTeams' | 'busy' | 'notSetup' 
 export interface LiveStatus {
   state: 'ok' | 'warming' | 'error' | 'throttled';
   problem: LiveProblem | null;
+  /** Polling works but there are no active commands right now (a neutral state, not an error). */
+  quiet?: boolean;
   lastPollAt: number | null; lastOkAt: number | null; nextPollAt: number | null;
   /** Effective seconds between polls (LIVE_POLL_SECONDS, stretched to stay inside LIVE_RPM, longer while backing off). */
   intervalSec: number;

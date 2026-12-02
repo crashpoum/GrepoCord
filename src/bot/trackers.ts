@@ -49,7 +49,7 @@ export function liveBoardPayload(v: LiveView, lang: Lang, nowSec: number, link: 
   return {
     embeds: [{
       title: t(lang, 'board.title', { world: v.world ?? '-' }), color: hostile.length ? 0xed4245 : 0x57f287,
-      description: [t(lang, 'board.counts', { inc: inc.length, out: out.length, hostile: hostile.length }), lines.length ? lines.join('\n') : t(lang, 'board.none'), `-# ${status}${v.teams.length ? ` · ${v.teams.map((x) => x.name).join(', ')}` : ''}`].join('\n\n'),
+      description: [t(lang, 'board.counts', { inc: inc.length, out: out.length, hostile: hostile.length }), lines.length ? lines.join('\n') : t(lang, !v.error && v.updatedAt && !cmds.length ? 'board.quiet' : 'board.none'), `-# ${status}${v.teams.length ? ` · ${v.teams.map((x) => x.name).join(', ')}` : ''}`].join('\n\n'),
       ...(link ? { url: link } : {}),
     }],
     allowedMentions: { parse: [] },

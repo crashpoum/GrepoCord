@@ -125,7 +125,7 @@ export class AdminService {
       sides: { own: s.ownAlliances.map((id) => ({ id, name: aname(id) })), pacts: sides.ours.filter((id) => !s.ownAlliances.includes(id)).map((id) => ({ id, name: aname(id) })), enemies: sides.enemies.map((id) => ({ id, name: aname(id) })) },
       alliances: topAlliances,
       sync: store.syncOverview(g).map((x) => ({ ...x, name: nm(x.userId), player: pname(x.playerId) })),
-      live: this.hub?.health(g) ?? null,
+      live: this.hub?.health(g, gc.lang) ?? null,
       audit: store.listAudit(g, 100),
       announcements: store.listAnnouncements(g),
       guests: store.listGuestLinks(g),

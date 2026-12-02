@@ -42,7 +42,7 @@ export class MiniScreen {
         <div class="mini-when"><span class="sx-cd" data-end="${c.arrival}">${fmtCd(c.arrival - nowS)}</span><span class="muted small">${esc(fmtAt(c.arrival, lang, undefined, nowS))}</span></div></div>`;
     };
     const sec = (title: string, list: LiveCommand[], incoming: boolean) => `<section class="mini-sec"><h3>${esc(title)} <span class="sx-count">${list.length}</span></h3>${list.length ? list.map((c) => row(c, incoming)).join('') : `<div class="muted small sx-none">${esc(L('miniNone'))}</div>`}</section>`;
-    this.body.innerHTML = sec(L('miniIncoming'), inc, true) + sec(L('miniOutgoing'), out, false);
+    this.body.innerHTML = (v.status?.quiet ? `<p class="muted small mini-quiet">${esc(L('liveQuiet'))}</p>` : '') + sec(L('miniIncoming'), inc, true) + sec(L('miniOutgoing'), out, false);
     const age = this.el.querySelector('#mn-age')!;
     age.textContent = v.updatedAt ? L('updatedAgo', { t: ageText(Date.now() + this.skew - v.updatedAt, L) }) : '';
     tickCountdowns(this.body, nowS);

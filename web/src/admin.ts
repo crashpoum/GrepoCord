@@ -8,7 +8,7 @@ import { ageText, fmtAt, type ScreenOpts } from './ui.js';
 
 type Post = (path: string, body: unknown) => Promise<{ ok: boolean; status: number; body: Record<string, unknown> }>;
 interface Named { id: number; name: string }
-interface Health { state: string; lastPollAt: number | null; lastOkAt: number | null; nextPollAt: number | null; intervalSec: number; allTeams: { key: string; name: string; commands: number }[]; error: string | null; failures: number; watched: string | null; budgetUsed: number }
+interface Health { state: string; lastPollAt: number | null; lastOkAt: number | null; nextPollAt: number | null; intervalSec: number; allTeams: { key: string; name: string; commands: number }[]; error: string | null; quiet?: boolean; failures: number; watched: string | null; budgetUsed: number }
 export interface AdminState {
   me: { userId: string; owner: boolean; admin: boolean; captain: boolean }; ownerConfigured: boolean; guild: { id: string; lang: 'en' | 'el'; world: string | null }; settings: AdminSettings;
   admins: { userId: string; name: string | null; addedBy: string; addedAt: number }[]; captains: { userId: string; name: string | null; addedBy: string; addedAt: number }[]; owners: { userId: string; name: string | null }[];
@@ -219,7 +219,7 @@ export class AdminScreen {
         return `<div class="adm-grid">
           <div><span class="muted small">${esc(L('admUptime'))}</span><b>${esc(upText(s.status.uptimeSec))}</b></div>
           <div><span class="muted small">${esc(L('admWorldRefresh'))}</span><b>${ago(s.status.worldRefreshedAt)}</b></div>
-          <div><span class="muted small">${esc(L('admLiveState'))}</span><b class="st-${esc(h?.state ?? 'idle')}">${esc(h?.state ?? 'idle')}${h?.error ? ` · ${esc(h.error)}` : ''}</b></div>
+          <div><span class="muted small">${esc(L('admLiveState'))}</span><b class="st-${esc(h?.state ?? 'idle')}">${esc(h?.state ?? 'idle')}${h?.error ? ` · ${esc(h.error)}` : h?.quiet ? ` · ${esc(L('admLiveQuiet'))}` : ''}</b></div>
           <div><span class="muted small">${esc(L('admLastOk'))}</span><b>${ago(h?.lastOkAt ?? null)}</b></div>
           <div><span class="muted small">${esc(L('admNextPoll'))}</span><b>${when(h?.nextPollAt ?? null)} · ${h?.intervalSec ?? '-'}s</b></div>
           <div><span class="muted small">${esc(L('admBudget'))}</span><b>${h?.budgetUsed ?? 0}</b></div>

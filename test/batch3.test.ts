@@ -152,7 +152,7 @@ describe('live hub', () => {
     await hub.tick('g1');
     let v = await hub.view('g1', 'en');
     hub.stop();
-    expect(v.teams).toEqual([{ key: 'abcd1234', name: 'Red ops', commands: 0, players: 3 }]);
+    expect(v.teams).toEqual([{ key: 'abcd1234', name: 'Red ops', commands: 0, players: 3, active: true }]);
     expect(v.commands.map((x) => x.id)).toEqual(['a', 'b']);
     expect(v.commands[0].side).toBe('in');
     expect(v.stats).toEqual({ reports: 7, spies: 2, attacks: 3 });

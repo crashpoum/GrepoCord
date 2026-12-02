@@ -151,7 +151,7 @@ export function createWebApp(deps: WebDeps) {
       roleAlliances: [...ctx.store.getAllianceRoles(g).keys()], liveOwn: live.own, liveAttackers: live.attackers,
     });
   };
-  hub = deps.hub ?? new LiveHub(ctx, async (g, w) => { const sd = sidesOf(g, await ctx.worlds.ensure(w)); return [...sd.ours, ...sd.allies]; });
+  hub = deps.hub ?? new LiveHub(ctx, async (g, w) => { const sd = sidesOf(g, await ctx.worlds.ensure(w)); return { friendly: [...sd.ours, ...sd.allies], enemies: sd.enemies }; });
   const islands = deps.islands ?? new IslandCache(fetchImpl, now);
   const gpcdn = deps.gpcdn ?? new GpCdn(fetchImpl, now);
   const marks = deps.marks ?? new MarksService(ctx.store, (g, u) => guilds.manager?.(g, u) ?? Promise.resolve(false), now);

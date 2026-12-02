@@ -62,9 +62,13 @@ export function filterCommands(all: LiveCommand[], f: Filters): LiveCommand[] {
   return all.filter((c) => {
     const k = infoOf(c).kind;
     if (!f.returns && k === 'return') return false;
-    if (!f.support && k === 'support') return false;
-    if (!f.outgoing && c.side === 'out') return false;
-    if (!f.other && c.side === 'other') return false;
+    if (f.esupOnly && !c.esup) return false;
+    if (c.esup) { if (!f.esup) return false; } // its own category: the support/side toggles do not hide it
+    else {
+      if (!f.support && k === 'support') return false;
+      if (!f.outgoing && c.side === 'out') return false;
+      if (!f.other && c.side === 'other') return false;
+    }
     if (f.target !== null && c.trg.townId !== f.target) return false;
     for (const [mk, set] of sets) if (!passSel(f[mk], set, valuesOf(c, mk))) return false;
     if (units.size && !c.units.some(([u]) => units.has(u))) return false;
@@ -153,8 +157,9 @@ export class LiveScreen {
         ${MS_KEYS.map(ms).join('')}
         <button class="gbtn f-clear">${esc(L('clearFilters'))}</button>
         <span class="gd-settings"><button class="gbtn f-settings">⚙ ${esc(L('viewSettings'))}</button><div class="gd-menu" hidden>
-          ${(['returns', 'support', 'outgoing', 'other'] as const).map((k) => `<label><input type="checkbox" data-opt="${k}" checked> ${esc(L(k === 'returns' ? 'showReturns' : k === 'support' ? 'showSupport' : k === 'outgoing' ? 'showOutgoing' : 'showOther'))}</label>`).join('')}
+          ${(['returns', 'support', 'outgoing', 'other', 'esup'] as const).map((k) => `<label><input type="checkbox" data-opt="${k}" checked> ${esc(L(k === 'returns' ? 'showReturns' : k === 'support' ? 'showSupport' : k === 'outgoing' ? 'showOutgoing' : k === 'esup' ? 'showEnemySupport' : 'showOther'))}</label>`).join('')}
         </div></span>
+        <button class="gbtn f-esup" type="button" hidden title="${esc(L('esupTip'))}"></button>
         <button class="gbtn f-side">${esc(L('targetsBtn', { n: 0 }))}</button>
       </div>
       <div class="gd-body">
@@ -201,7 +206,7 @@ export class LiveScreen {
     this.group = v.group;
     (this.el.text as HTMLInputElement).value = this.f.text;
     this.root.querySelectorAll<HTMLElement>('[data-g]').forEach((x) => x.classList.toggle('on', x.dataset.g === this.group));
-    this.el.menu.querySelectorAll<HTMLInputElement>('[data-opt]').forEach((x) => { x.checked = this.f[x.dataset.opt as 'returns' | 'support' | 'outgoing' | 'other']; });
+    this.el.menu.querySelectorAll<HTMLInputElement>('[data-opt]').forEach((x) => { x.checked = this.f[x.dataset.opt as 'returns' | 'support' | 'outgoing' | 'other' | 'esup']; });
     this.renderTabs();
     this.renderMsButtons();
   }
@@ -264,7 +269,13 @@ export class LiveScreen {
     this.rows = groupRows(this.filtered, this.group);
     this.el.spacer.style.height = `${this.rows.length * ROW}px`;
     this.el.empty.hidden = this.rows.length > 0;
+    // Nothing shared at all is a quiet moment, not a filter miss.
+    this.el.empty.textContent = d.status?.quiet && !this.active.length ? L('liveQuiet') : L('noMatch');
+    this.el.empty.classList.toggle('quiet', !!d.status?.quiet && !this.active.length);
     this.el.ttl.textContent = L('overview', { n: this.filtered.length });
+    const nEsup = this.active.filter((c) => c.esup).length;
+    const chip = this.el.list.closest('.gd')?.querySelector<HTMLButtonElement>('.f-esup');
+    if (chip) { chip.hidden = !nEsup && !this.f.esupOnly; chip.textContent = `🛡️ ${L('esupChip', { n: nEsup })}`; chip.classList.toggle('on', this.f.esupOnly); }
     this.el.world.textContent = d.world ?? '';
     this.el.teams.innerHTML = d.teams.map((t) => `<span class="team">${esc(t.name)}</span>`).join('');
     if (this.openMs) this.renderMsList();
@@ -353,13 +364,13 @@ export class LiveScreen {
       const when = (t: number) => { const x = new Date(t * 1000); return `${fT.format(x)} ${fD.format(x)}`; };
       const at = when(c.arrival);
       const hostileIn = HOSTILE.has(r.k) && c.side === 'in';
-      const cls = `gr ${i % 2 ? 'odd' : ''} k-${r.k} ${hostileIn ? 'atk' : ''} ${hostileIn && soon ? 'soon' : ''} ${c.planned ? 'planned' : ''} ${c.deleted ? 'deleted' : ''} ${c.id === this.selected ? 'sel' : ''} s-${c.side}`;
+      const cls = `gr ${i % 2 ? 'odd' : ''} k-${r.k} ${hostileIn ? 'atk' : ''} ${hostileIn && soon ? 'soon' : ''} ${c.planned ? 'planned' : ''} ${c.deleted ? 'deleted' : ''} ${c.id === this.selected ? 'sel' : ''} s-${c.side}${c.esup ? ' esup' : ''}`;
       const kindTitle = L(KIND_LABEL[r.k]);
       const time = d.label === 'planned' ? L('plannedAt', { dep: c.started ? when(c.started) : '?', t: at })
         : d.label === 'revoltP2' ? `(${c.started && c.started * 1000 > Date.now() ? `${L('phase2Start', { t: when(c.started) })}, ` : ''}${L('phase2End', { t: at })})`
         : L(d.label === 'conquered' ? 'conqueredAt' : d.label === 'colonized' ? 'colonizedAt' : d.label === 'arrivalPortal' ? 'arrivalPortalAt' : 'arrivalAt', { t: at });
       const tags = d.badges.filter((b) => b !== 'planned').map((b) => `<span class="tag t-${b}">${esc(L(BADGE_LABEL[b]))}</span>`).join('')
-        + (c.planned ? ` <span class="tag">${esc(L('planned'))}</span>` : '') + (c.deleted ? ` <span class="tag t-del">${esc(L('hiddenCmd'))}</span>` : '');
+        + (c.esup ? ` <span class="tag t-esup">🛡️ ${esc(L('enemySupport'))}</span>` : '') + (c.planned ? ` <span class="tag">${esc(L('planned'))}</span>` : '') + (c.deleted ? ` <span class="tag t-del">${esc(L('hiddenCmd'))}</span>` : '');
       const [a1, a2, arrow] = c.ret ? [c.trg, c.src, '&lt;-'] : [c.src, c.trg, '-&gt;'];
       const units = c.silver !== null ? `<span class="silver" title="${esc(L('silver'))}">🪙<i>${c.silver.toLocaleString(loc)}</i></span>`
         : c.units.length ? c.units.slice(0, 8).map(([u, n]) => `<span>${unitIcon(u, this.o.units[u] ?? u, 18)}<i>${n}</i></span>`).join('')
@@ -429,7 +440,7 @@ export class LiveScreen {
     this.el.text.addEventListener('input', (e) => { clearTimeout(tq); tq = window.setTimeout(() => { this.f.text = (e.target as HTMLInputElement).value; refilter(); }, 150); });
     r.querySelector('.f-clear')!.addEventListener('click', () => {
       const e = emptyFilters();
-      this.f = { ...this.f, text: '', towns: e.towns, players: e.players, alliances: e.alliances, uploaders: e.uploaders, target: null, units: [] };
+      this.f = { ...this.f, text: '', towns: e.towns, players: e.players, alliances: e.alliances, uploaders: e.uploaders, target: null, units: [], esupOnly: false };
       (this.el.text as HTMLInputElement).value = '';
       this.openMs = null; this.renderMsButtons();
       refilter();
@@ -476,7 +487,8 @@ export class LiveScreen {
     });
     document.addEventListener('click', (e) => { if (this.openMs && !(e.target as HTMLElement).closest?.('[data-ms]')) { this.openMs = null; this.renderMsButtons(); } });
     r.querySelector('.f-settings')!.addEventListener('click', () => { this.settingsOpen = !this.settingsOpen; this.el.menu.hidden = !this.settingsOpen; });
-    this.el.menu.addEventListener('change', (e) => { const t = e.target as HTMLInputElement; const k = t.dataset.opt as 'returns' | 'support' | 'outgoing' | 'other'; if (k) { this.f[k] = t.checked; refilter(); } });
+    this.el.menu.addEventListener('change', (e) => { const t = e.target as HTMLInputElement; const k = t.dataset.opt as 'returns' | 'support' | 'outgoing' | 'other' | 'esup'; if (k) { this.f[k] = t.checked; if (k === 'esup' && !t.checked) this.f.esupOnly = false; refilter(); } });
+    r.querySelector('.f-esup')!.addEventListener('click', () => { this.f.esupOnly = !this.f.esupOnly; if (this.f.esupOnly) this.f.esup = true; this.el.menu.querySelectorAll<HTMLInputElement>('[data-opt=esup]').forEach((x) => { x.checked = this.f.esup; }); refilter(); });
     this.el.target.addEventListener('click', (e) => { if ((e.target as HTMLElement).classList.contains('x')) { this.f.target = null; refilter(); } });
     r.querySelectorAll<HTMLButtonElement>('[data-g]').forEach((b) => b.addEventListener('click', () => {
       this.group = b.dataset.g as Group;
