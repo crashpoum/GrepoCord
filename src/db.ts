@@ -117,6 +117,10 @@ CREATE TABLE IF NOT EXISTS op_team_targets (
   island_x INTEGER, island_y INTEGER, role TEXT NOT NULL DEFAULT 'take', assignees TEXT NOT NULL DEFAULT '[]', notes TEXT NOT NULL DEFAULT '',
   added_by TEXT NOT NULL DEFAULT '', added_at INTEGER NOT NULL, UNIQUE(team_id, town_id));
 CREATE INDEX IF NOT EXISTS op_team_targets_team ON op_team_targets (team_id);
+-- v1.6: ghost towns list tracker (since when a town has no owner, when the bot saw it happen), alert message edits.
+CREATE TABLE IF NOT EXISTS ghost_towns (world TEXT NOT NULL, town_id INTEGER NOT NULL, since INTEGER, was_player TEXT NOT NULL DEFAULT '', PRIMARY KEY (world, town_id));
+CREATE TABLE IF NOT EXISTS alert_msgs (guild_id TEXT NOT NULL, channel_id TEXT NOT NULL, message_id TEXT NOT NULL, world TEXT NOT NULL, player_name TEXT NOT NULL,
+  role_id TEXT, cmds_json TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (guild_id, message_id));
 `;
 
 /** Guild-scoped tables in the admin backup. Sync keys and synced data stay out (secrets / short-lived). */
@@ -308,6 +312,45 @@ export class Store implements FileStore {
     for (const id of ids) if (Number(ins.run(guildId, id, at).changes) > 0) fresh.add(id);
     this.db.prepare('DELETE FROM alert_sent WHERE at < ?').run(at - 14 * 86400_000);
     return fresh;
+  }
+  /** Remember a posted alert message and its commands so a later prediction can be added by editing it. */
+  saveAlertMsg(m: { guildId: string; channelId: string; messageId: string; world: string; playerName: string; roleId: string | null; cmdsJson: string; at: number }) {
+    this.db.prepare(`INSERT INTO alert_msgs (guild_id, channel_id, message_id, world, player_name, role_id, cmds_json, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(guild_id, message_id) DO UPDATE SET cmds_json = excluded.cmds_json`).run(m.guildId, m.channelId, m.messageId, m.world, m.playerName, m.roleId, m.cmdsJson, m.at);
+    this.db.prepare('DELETE FROM alert_msgs WHERE at < ?').run(m.at - 2 * 86400_000);
+  }
+  recentAlertMsgs(guildId: string, since: number): { channelId: string; messageId: string; world: string; playerName: string; roleId: string | null; cmdsJson: string; at: number }[] {
+    return (this.db.prepare('SELECT * FROM alert_msgs WHERE guild_id = ? AND at >= ? ORDER BY at').all(guildId, since) as Record<string, unknown>[]).map((r) => ({
+      channelId: String(r.channel_id), messageId: String(r.message_id), world: String(r.world), playerName: String(r.player_name),
+      roleId: r.role_id == null ? null : String(r.role_id), cmdsJson: String(r.cmds_json), at: Number(r.at),
+    }));
+  }
+  updateAlertMsg(guildId: string, messageId: string, cmdsJson: string) {
+    this.db.prepare('UPDATE alert_msgs SET cmds_json = ? WHERE guild_id = ? AND message_id = ?').run(cmdsJson, guildId, messageId);
+  }
+
+  /**
+   * Sync the ghost-town table of a world with the current ownerless towns. `fresh` = towns that lost their owner since
+   * the previous snapshot (their `since` is `at`); other new rows get `since = NULL` (unknown).
+   */
+  syncGhostTowns(world: string, ghostIds: number[], fresh: Map<number, string>, at: number) {
+    const cur = new Set(ghostIds);
+    const have = new Map((this.db.prepare('SELECT town_id, since FROM ghost_towns WHERE world = ?').all(world) as Record<string, unknown>[]).map((r) => [Number(r.town_id), r.since] as const));
+    const ins = this.db.prepare('INSERT OR REPLACE INTO ghost_towns (world, town_id, since, was_player) VALUES (?, ?, ?, ?)');
+    const del = this.db.prepare('DELETE FROM ghost_towns WHERE world = ? AND town_id = ?');
+    this.db.exec('BEGIN');
+    try {
+      for (const id of have.keys()) if (!cur.has(id)) del.run(world, id);
+      for (const id of ghostIds) {
+        if (fresh.has(id)) ins.run(world, id, at, fresh.get(id) ?? '');
+        else if (!have.has(id)) ins.run(world, id, null, '');
+      }
+      this.db.exec('COMMIT');
+    } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+  }
+  ghostTowns(world: string): Map<number, { since: number | null; wasPlayer: string }> {
+    return new Map((this.db.prepare('SELECT * FROM ghost_towns WHERE world = ?').all(world) as Record<string, unknown>[])
+      .map((r) => [Number(r.town_id), { since: r.since == null ? null : Number(r.since), wasPlayer: String(r.was_player ?? '') }] as const));
   }
   alertedIds(guildId: string, ids: string[]): Set<string> {
     if (!ids.length) return new Set();

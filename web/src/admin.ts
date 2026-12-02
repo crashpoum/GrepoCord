@@ -121,7 +121,8 @@ export class AdminScreen {
       case 'saveTrackers': return void this.saveSettings({ trackers: {
         board: { on: this.checked('#tr-board-on').length > 0, channelId: this.val('tr-board-ch') || null },
         conquests: { on: this.checked('#tr-conq-on').length > 0, channelId: this.val('tr-conq-ch') || null },
-        ghosts: { on: this.checked('#tr-gh-on').length > 0, channelId: this.val('tr-gh-ch') || null, radius: Number(this.val('tr-gh-r')) || 15 } } });
+        ghosts: { on: this.checked('#tr-gh-on').length > 0, channelId: this.val('tr-gh-ch') || null, radius: Number(this.val('tr-gh-r')) || 15 },
+        ghostList: { on: this.checked('#tr-gl-on').length > 0, channelId: this.val('tr-gl-ch') || null, radius: Math.max(0, Number(this.val('tr-gl-r')) || 0), minPoints: Math.max(0, Number(this.val('tr-gl-min')) || 0) } } });
       case 'lang': return void this.act('lang.set', { lang: d.lang });
       case 'announce': {
         const at = this.val('an-at');
@@ -304,9 +305,10 @@ export class AdminScreen {
       }
       case 'Trackers': {
         const tr = st.trackers;
-        const row = (k: string, label: 'admTrBoard' | 'admTrConquests' | 'admTrGhosts', on: boolean, ch: string | null, extra = '') => `<div class="adm-tr"><label class="chk"><input type="checkbox" id="tr-${k}-on"${on ? ' checked' : ''}>${esc(L(label))}</label>${chSel(`tr-${k}-ch`, ch)}${extra}</div>`;
+        const row = (k: string, label: 'admTrBoard' | 'admTrConquests' | 'admTrGhosts' | 'admTrGhostList', on: boolean, ch: string | null, extra = '') => `<div class="adm-tr"><label class="chk"><input type="checkbox" id="tr-${k}-on"${on ? ' checked' : ''}>${esc(L(label))}</label>${chSel(`tr-${k}-ch`, ch)}${extra}</div>`;
         return `${row('board', 'admTrBoard', tr.board.on, tr.board.channelId)}${row('conq', 'admTrConquests', tr.conquests.on, tr.conquests.channelId)}
-          ${row('gh', 'admTrGhosts', tr.ghosts.on, tr.ghosts.channelId, `<label class="small">${esc(L('admTrRadius'))} <input id="tr-gh-r" type="number" min="1" max="60" value="${tr.ghosts.radius}" style="width:5em"></label>`)}${save('saveTrackers')}`;
+          ${row('gh', 'admTrGhosts', tr.ghosts.on, tr.ghosts.channelId, `<label class="small">${esc(L('admTrRadius'))} <input id="tr-gh-r" type="number" min="1" max="60" value="${tr.ghosts.radius}" style="width:5em"></label>`)}
+          ${row('gl', 'admTrGhostList', tr.ghostList.on, tr.ghostList.channelId, `<label class="small">${esc(L('admTrRadius'))} <input id="tr-gl-r" type="number" min="0" max="200" value="${tr.ghostList.radius}" style="width:5em"></label> <label class="small">${esc(L('admTrMinPts'))} <input id="tr-gl-min" type="number" min="0" max="50000" step="100" value="${tr.ghostList.minPoints}" style="width:6em"></label><p class="muted small">${esc(L('admTrGhostListHint'))}</p>`)}${save('saveTrackers')}`;
       }
       case 'Lang': return `<p class="muted small">${esc(L('admLangHint'))}</p><div class="adm-act"><button class="btn small ${s.guild.lang === 'en' ? 'on' : 'ghost'}" data-a="lang" data-lang="en">English</button><button class="btn small ${s.guild.lang === 'el' ? 'on' : 'ghost'}" data-a="lang" data-lang="el">Ελληνικά</button></div>`;
       case 'Announce': {

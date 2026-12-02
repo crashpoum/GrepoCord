@@ -22,7 +22,7 @@ export interface AdminSettings {
   live: { pollSeconds: number | null; teams: string[] };
   drawing: { who: Who; roles: string[]; defaultHours: number };
   sync: { requireLink: boolean };
-  trackers: { board: Tracker; conquests: Tracker; ghosts: Tracker & { radius: number } };
+  trackers: { board: Tracker; conquests: Tracker; ghosts: Tracker & { radius: number }; ghostList: Tracker & { radius: number; minPoints: number } };
   linking: { adminChannelId: string | null; unconfirmed: 'full' | 'basic'; allowAnyAlliance: boolean };
   planner: { windowMin: number; timezone: string };
   /** Days to keep a closed or expired team before it is deleted. */
@@ -53,7 +53,7 @@ export const DEFAULT_SETTINGS: AdminSettings = {
   live: { pollSeconds: null, teams: [] },
   drawing: { who: 'all', roles: [], defaultHours: 24 },
   sync: { requireLink: false },
-  trackers: { board: { on: false, channelId: null }, conquests: { on: false, channelId: null }, ghosts: { on: false, channelId: null, radius: 15 } },
+  trackers: { board: { on: false, channelId: null }, conquests: { on: false, channelId: null }, ghosts: { on: false, channelId: null, radius: 15 }, ghostList: { on: false, channelId: null, radius: 0, minPoints: 0 } },
   linking: { adminChannelId: null, unconfirmed: 'full', allowAnyAlliance: false },
   planner: { windowMin: 5, timezone: 'Europe/Athens' },
   teamsArchiveDays: 30,
@@ -138,6 +138,7 @@ export function sanitizeSettings(raw: unknown, base: AdminSettings = DEFAULT_SET
   if (isObj(r.trackers)) {
     if ('board' in r.trackers) o.trackers.board = tracker(r.trackers.board, o.trackers.board);
     if ('conquests' in r.trackers) o.trackers.conquests = tracker(r.trackers.conquests, o.trackers.conquests);
+    if ('ghostList' in r.trackers) { const g = r.trackers.ghostList; o.trackers.ghostList = { ...tracker(g, o.trackers.ghostList), radius: int(isObj(g) ? g.radius : undefined, 0, 200, o.trackers.ghostList.radius), minPoints: int(isObj(g) ? g.minPoints : undefined, 0, 50000, o.trackers.ghostList.minPoints) }; }
     if ('ghosts' in r.trackers) { const g = r.trackers.ghosts; o.trackers.ghosts = { ...tracker(g, o.trackers.ghosts), radius: int(isObj(g) ? g.radius : undefined, 1, 100, o.trackers.ghosts.radius) }; }
   }
   if (isObj(r.linking)) {
