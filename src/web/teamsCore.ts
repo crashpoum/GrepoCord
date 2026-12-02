@@ -10,6 +10,73 @@ export const TEAM_STATUSES: readonly TeamStatus[] = ['open', 'closed', 'expired'
 
 export type TeamRegion = { x0: number; y0: number; x1: number; y1: number };
 
+/** A one-off op (landing window + end) or a campaign (longer plan, optional end, focus islands/towns/region). */
+export type TeamKind = 'op' | 'campaign';
+export const TEAM_KINDS: readonly TeamKind[] = ['op', 'campaign'];
+export const asTeamKind = (v: unknown): TeamKind => (v === 'campaign' ? 'campaign' : 'op');
+
+/** Optional coordination labels for members (no unit checks). A custom text is allowed too. */
+export const MEMBER_ROLES = ['ground_attack', 'ground_defence', 'mix', 'ship_attack', 'ship_defence', 'flying'] as const;
+export type MemberRole = typeof MEMBER_ROLES[number];
+export const MEMBER_ROLE_MAX = 30;
+export function sanitizeMemberRole(v: unknown): string {
+  if (typeof v !== 'string') return '';
+  const s = v.replace(/[\u0000-\u001f<>]/g, '').replace(/\s+/g, ' ').trim();
+  if ((MEMBER_ROLES as readonly string[]).includes(s)) return s;
+  return s.slice(0, MEMBER_ROLE_MAX);
+}
+export const isPresetRole = (s: string): s is MemberRole => (MEMBER_ROLES as readonly string[]).includes(s);
+
+/** Campaign focus: islands (grid x|y). Towns are team targets; an optional region stays in `region`. */
+export interface TeamFocus { islands: { x: number; y: number }[] }
+export function parseFocus(v: unknown): TeamFocus {
+  const o = (typeof v === 'string' ? safeParse(v) : v) as { islands?: unknown } | null;
+  const out: TeamFocus = { islands: [] };
+  if (!o || !Array.isArray(o.islands)) return out;
+  const seen = new Set<string>();
+  for (const i of o.islands) {
+    const x = Number((i as { x?: unknown })?.x), y = Number((i as { y?: unknown })?.y);
+    if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x > 1000 || y > 1000) continue;
+    const k = `${x}|${y}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.islands.push({ x, y });
+    if (out.islands.length >= TEAM_LIMITS.islands) break;
+  }
+  return out;
+}
+function safeParse(s: string): unknown { try { return JSON.parse(s); } catch { return null; } }
+
+/** Landing window of an op: both ends optional; a single time is a window of one second. */
+export function parseWindow(from: unknown, to: unknown): { from: number | null; to: number | null } | null {
+  const f = from == null || from === '' ? null : parseEndsAt(from);
+  const t = to == null || to === '' ? null : parseEndsAt(to);
+  if ((from != null && from !== '' && f == null) || (to != null && to !== '' && t == null)) return null;
+  if (f != null && t != null && t < f) return null;
+  return { from: f ?? t, to: t ?? f };
+}
+
+/** Running tally of conquests in a focus area since a time (public conquest data). */
+export interface TallyItem { townId: number; time: number; outcome: 'taken' | 'lost' | 'other' }
+export function conquestTally(
+  conquests: { townId: number; time: number; newPlayerId: number | null; oldPlayerId: number | null; newAllianceId: number | null; oldAllianceId: number | null }[],
+  inFocus: (townId: number) => boolean, since: number,
+  ours: (playerId: number | null, allianceId: number | null) => boolean,
+  limit = 25,
+): { taken: number; lost: number; other: number; recent: TallyItem[] } {
+  let taken = 0, lost = 0, other = 0;
+  const items: TallyItem[] = [];
+  for (const c of conquests) {
+    if (c.time < since || !inFocus(c.townId)) continue;
+    const n = ours(c.newPlayerId, c.newAllianceId), o = ours(c.oldPlayerId, c.oldAllianceId);
+    const outcome: TallyItem['outcome'] = n && !o ? 'taken' : o && !n ? 'lost' : 'other';
+    if (outcome === 'taken') taken++; else if (outcome === 'lost') lost++; else other++;
+    items.push({ townId: c.townId, time: c.time, outcome });
+  }
+  items.sort((a, b) => b.time - a.time);
+  return { taken, lost, other, recent: items.slice(0, limit) };
+}
+
 export type LandingKind = 'attack' | 'support' | 'takeover' | 'spy' | 'other';
 
 export interface Landing {
@@ -42,10 +109,10 @@ export interface Conflict {
 export interface TeamSummaryTarget {
   townId: number;
   name: string;
-  role: TargetRole;
+  role?: TargetRole;
   outcome: 'taken' | 'lost' | 'unknown';
 }
-export interface TeamSummaryMember { userId: string; name: string; sent: number; failed: number }
+export interface TeamSummaryMember { userId: string; name: string; sent: number; failed: number; role?: string; landings?: number }
 export interface TeamSummary {
   closedAt: number;
   reason: 'closed' | 'expired';
@@ -58,6 +125,7 @@ export const TEAM_LIMITS = {
   name: 60,
   members: 50,
   targets: 80,
+  islands: 40,
   notes: 400,
   archiveDaysMin: 1,
   archiveDaysMax: 365,
@@ -126,13 +194,16 @@ export function canViewTeam(
   return false;
 }
 
-/** Extend, close, or edit team meta: creator, admins, owner, or a captain with the create-teams permission. */
+/**
+ * Edit, extend or close a team, and manage its members and targets: the creator, bot admins and the owner.
+ * Captains with the create-teams permission manage only the teams they created (they can still see all teams).
+ */
 export function canManageTeam(
   userId: string,
   createdBy: string,
   flags: { admin?: boolean; owner?: boolean; captainCreate?: boolean },
 ): boolean {
-  if (flags.owner || flags.admin || flags.captainCreate) return true;
+  if (flags.owner || flags.admin) return true;
   return userId === createdBy;
 }
 
@@ -140,8 +211,9 @@ export function canCreateTeam(flags: { admin?: boolean; owner?: boolean; captain
   return !!(flags.owner || flags.admin || (flags.captain && flags.createTeams));
 }
 
+/** `endsAt` 0 = no end (campaigns). */
 export function shouldExpire(status: TeamStatus, endsAt: number, nowSec: number): boolean {
-  return status === 'open' && endsAt <= nowSec;
+  return status === 'open' && endsAt > 0 && endsAt <= nowSec;
 }
 
 export function shouldPurge(status: TeamStatus, closedAt: number | null, nowSec: number, archiveDays: number): boolean {
@@ -242,8 +314,8 @@ export interface SummaryInput {
   reason: 'closed' | 'expired';
   closedAt: number;
   createdAt: number;
-  targets: { townId: number; name: string; role: TargetRole }[];
-  members: { userId: string; name: string }[];
+  targets: { townId: number; name: string; role?: TargetRole }[];
+  members: { userId: string; name: string; role?: string; landings?: number }[];
   ops: { userId: string; status: string }[];
   conflicts: Conflict[];
   conquests: {
@@ -273,11 +345,13 @@ export function buildSummary(input: SummaryInput): TeamSummary {
       if (ours(last.newPlayerId, last.newAllianceId)) outcome = 'taken';
       else if (ours(last.oldPlayerId, last.oldAllianceId)) outcome = 'lost';
     }
-    return { townId: t.townId, name: t.name, role: t.role, outcome };
+    return { townId: t.townId, name: t.name, ...(t.role ? { role: t.role } : {}), outcome };
   });
   const members: TeamSummaryMember[] = input.members.map((m) => ({
     userId: m.userId,
     name: m.name,
+    ...(m.role ? { role: m.role } : {}),
+    ...(m.landings != null ? { landings: m.landings } : {}),
     sent: input.ops.filter((o) => o.userId === m.userId && o.status === 'sent').length,
     failed: input.ops.filter((o) => o.userId === m.userId && o.status === 'failed').length,
   }));

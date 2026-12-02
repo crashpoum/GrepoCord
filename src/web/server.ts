@@ -162,6 +162,7 @@ export function createWebApp(deps: WebDeps) {
     commands: async (g) => (await hub.view(g, 'en', true)).commands,
     snap: (w) => ctx.worlds?.get(w),
     settings: (g) => admin.settings(g),
+    friendly: (g, snap) => { const sd = sidesOf(g, snap); return [...sd.ours, ...sd.allies]; },
   });
   hub.guildOpts = (g) => admin.settings(g).live;
   admin.hub = hub; admin.marks = marks; admin.gg = gg;
@@ -587,6 +588,9 @@ export function createWebApp(deps: WebDeps) {
         if (action === 'target.add') return out(teams.addTarget(s.g, s.u, flags, body));
         if (action === 'target.update') return out(teams.updateTarget(s.g, s.u, flags, body));
         if (action === 'target.remove') return out(teams.removeTarget(s.g, s.u, flags, body));
+        if (action === 'member.role') return out(teams.setMemberRole(s.g, s.u, s.n ?? '', flags, body));
+        if (action === 'island.add') return out(teams.setIsland(s.g, s.u, flags, body, true));
+        if (action === 'island.remove') return out(teams.setIsland(s.g, s.u, flags, body, false));
         return json(res, 400, { error: 'action' });
       }
       const sv = /^\/api\/(?:gg|sync)\/(troops|incoming|ops)$/.exec(p);

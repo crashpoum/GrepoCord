@@ -352,8 +352,7 @@ async function wireTeamMap(map: MapView, root: HTMLElement) {
     banner.textContent = L('teamMapPickHint');
     root.querySelector('.mapmain')?.appendChild(banner);
     map.townPick = (tw) => {
-      const role = 'take';
-      void apiPost('/api/teams', { action: 'target.add', id: pickId, townId: tw.id, townName: tw.name, islandX: tw.ix, islandY: tw.iy, role }).then(() => {
+      void apiPost('/api/teams', { action: 'target.add', id: pickId, townId: tw.id, townName: tw.name, islandX: tw.ix, islandY: tw.iy }).then(() => {
         try { sessionStorage.removeItem(TEAM_PICK); } catch { /* */ }
         map.townPick = null;
         banner.remove();

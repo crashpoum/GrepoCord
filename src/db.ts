@@ -131,9 +131,10 @@ export interface OpTeamRow {
   id: number; guildId: string; world: string; name: string; color: string;
   createdBy: string; createdByName: string; createdAt: number; endsAt: number;
   closedAt: number | null; status: string; region: string | null; summaryJson: string | null;
+  kind: 'op' | 'campaign'; landFrom: number | null; landTo: number | null; parentId: number | null; focus: string | null;
 }
 export interface OpTeamMemberRow {
-  teamId: number; userId: string; userName: string; playerId: number | null; playerName: string; addedAt: number;
+  teamId: number; userId: string; userName: string; playerId: number | null; playerName: string; addedAt: number; role: string;
 }
 export interface OpTeamTargetRow {
   id: number; teamId: number; townId: number; townName: string; islandX: number | null; islandY: number | null;
@@ -160,6 +161,13 @@ export class Store implements FileStore {
     if (!this.hasColumn('map_pins', 'team_id')) this.db.exec('ALTER TABLE map_pins ADD COLUMN team_id INTEGER');
     this.db.exec('CREATE INDEX IF NOT EXISTS map_marks_team ON map_marks (guild_id, world, team_id)');
     this.db.exec('CREATE INDEX IF NOT EXISTS map_pins_team ON map_pins (guild_id, world, team_id)');
+    // v1.6 teams rework: existing teams become one-off ops (kind 'op'); campaigns may have no end (ends_at 0).
+    if (!this.hasColumn('op_teams', 'kind')) this.db.exec("ALTER TABLE op_teams ADD COLUMN kind TEXT NOT NULL DEFAULT 'op'");
+    if (!this.hasColumn('op_teams', 'land_from')) this.db.exec('ALTER TABLE op_teams ADD COLUMN land_from INTEGER');
+    if (!this.hasColumn('op_teams', 'land_to')) this.db.exec('ALTER TABLE op_teams ADD COLUMN land_to INTEGER');
+    if (!this.hasColumn('op_teams', 'parent_id')) this.db.exec('ALTER TABLE op_teams ADD COLUMN parent_id INTEGER');
+    if (!this.hasColumn('op_teams', 'focus')) this.db.exec('ALTER TABLE op_teams ADD COLUMN focus TEXT');
+    if (!this.hasColumn('op_team_members', 'role')) this.db.exec("ALTER TABLE op_team_members ADD COLUMN role TEXT NOT NULL DEFAULT ''");
   }
 
   // ---- map strategy markup (temporary shapes, world coordinates; see src/web/marksCore.ts)
@@ -888,9 +896,11 @@ export class Store implements FileStore {
 
 
   // ---- operation teams
-  createOpTeam(t: { guildId: string; world: string; name: string; color: string; createdBy: string; createdByName: string; createdAt: number; endsAt: number; region: string | null }): number {
-    const r = this.db.prepare(`INSERT INTO op_teams (guild_id, world, name, color, created_by, created_by_name, created_at, ends_at, status, region)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`).run(t.guildId, t.world, t.name, t.color, t.createdBy, t.createdByName, t.createdAt, t.endsAt, t.region);
+  createOpTeam(t: { guildId: string; world: string; name: string; color: string; createdBy: string; createdByName: string; createdAt: number; endsAt: number; region: string | null;
+    kind?: 'op' | 'campaign'; landFrom?: number | null; landTo?: number | null; parentId?: number | null; focus?: string | null }): number {
+    const r = this.db.prepare(`INSERT INTO op_teams (guild_id, world, name, color, created_by, created_by_name, created_at, ends_at, status, region, kind, land_from, land_to, parent_id, focus)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?)`).run(t.guildId, t.world, t.name, t.color, t.createdBy, t.createdByName, t.createdAt, t.endsAt, t.region,
+      t.kind ?? 'op', t.landFrom ?? null, t.landTo ?? null, t.parentId ?? null, t.focus ?? null);
     return Number(r.lastInsertRowid);
   }
   getOpTeam(id: number): OpTeamRow | null {
@@ -904,19 +914,21 @@ export class Store implements FileStore {
     return rows.map((r) => this.rowToOpTeam(r));
   }
   listOpenOpTeamsPastEnd(nowSec: number): OpTeamRow[] {
-    return (this.db.prepare("SELECT * FROM op_teams WHERE status = 'open' AND ends_at <= ?").all(nowSec) as Record<string, unknown>[]).map((r) => this.rowToOpTeam(r));
+    return (this.db.prepare("SELECT * FROM op_teams WHERE status = 'open' AND ends_at > 0 AND ends_at <= ?").all(nowSec) as Record<string, unknown>[]).map((r) => this.rowToOpTeam(r));
   }
   listArchivedOpTeams(): OpTeamRow[] {
     return (this.db.prepare("SELECT * FROM op_teams WHERE status != 'open'").all() as Record<string, unknown>[]).map((r) => this.rowToOpTeam(r));
   }
-  updateOpTeam(id: number, u: { name?: string; color?: string; endsAt?: number; region?: string | null }): boolean {
+  updateOpTeam(id: number, u: { name?: string; color?: string; endsAt?: number; region?: string | null; landFrom?: number | null; landTo?: number | null; parentId?: number | null; focus?: string | null }): boolean {
     const cur = this.getOpTeam(id);
     if (!cur) return false;
-    const name = u.name ?? cur.name;
-    const color = u.color ?? cur.color;
-    const endsAt = u.endsAt ?? cur.endsAt;
-    const region = u.region !== undefined ? u.region : cur.region;
-    return Number(this.db.prepare('UPDATE op_teams SET name = ?, color = ?, ends_at = ?, region = ? WHERE id = ?').run(name, color, endsAt, region, id).changes) > 0;
+    const pick = <K extends keyof typeof u>(k: K, d: unknown) => (u[k] !== undefined ? u[k] : d);
+    return Number(this.db.prepare('UPDATE op_teams SET name = ?, color = ?, ends_at = ?, region = ?, land_from = ?, land_to = ?, parent_id = ?, focus = ? WHERE id = ?').run(
+      pick('name', cur.name) as string, pick('color', cur.color) as string, pick('endsAt', cur.endsAt) as number, pick('region', cur.region) as string | null,
+      pick('landFrom', cur.landFrom) as number | null, pick('landTo', cur.landTo) as number | null, pick('parentId', cur.parentId) as number | null, pick('focus', cur.focus) as string | null, id).changes) > 0;
+  }
+  setOpTeamMemberRole(teamId: number, userId: string, role: string): boolean {
+    return Number(this.db.prepare('UPDATE op_team_members SET role = ? WHERE team_id = ? AND user_id = ?').run(role, teamId, userId).changes) > 0;
   }
   closeOpTeam(id: number, status: 'closed' | 'expired', closedAt: number, summaryJson: string): boolean {
     return Number(this.db.prepare("UPDATE op_teams SET status = ?, closed_at = ?, summary_json = ? WHERE id = ? AND status = 'open'").run(status, closedAt, summaryJson, id).changes) > 0;
@@ -928,10 +940,12 @@ export class Store implements FileStore {
     this.db.prepare('DELETE FROM map_pins WHERE team_id = ?').run(id);
     this.db.prepare('DELETE FROM op_teams WHERE id = ?').run(id);
   }
-  addOpTeamMember(m: { teamId: number; userId: string; userName: string; playerId: number | null; playerName: string; addedAt: number }): void {
-    this.db.prepare(`INSERT INTO op_team_members (team_id, user_id, user_name, player_id, player_name, added_at) VALUES (?, ?, ?, ?, ?, ?)
+  /** Add or refresh a member; `role` undefined keeps the current role. */
+  addOpTeamMember(m: { teamId: number; userId: string; userName: string; playerId: number | null; playerName: string; addedAt: number; role?: string }): void {
+    this.db.prepare(`INSERT INTO op_team_members (team_id, user_id, user_name, player_id, player_name, added_at, role) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(team_id, user_id) DO UPDATE SET user_name=excluded.user_name, player_id=COALESCE(excluded.player_id, op_team_members.player_id), player_name=CASE WHEN excluded.player_name != '' THEN excluded.player_name ELSE op_team_members.player_name END`)
-      .run(m.teamId, m.userId, m.userName, m.playerId, m.playerName, m.addedAt);
+      .run(m.teamId, m.userId, m.userName, m.playerId, m.playerName, m.addedAt, m.role ?? '');
+    if (m.role !== undefined) this.setOpTeamMemberRole(m.teamId, m.userId, m.role);
   }
   removeOpTeamMember(teamId: number, userId: string): boolean {
     return Number(this.db.prepare('DELETE FROM op_team_members WHERE team_id = ? AND user_id = ?').run(teamId, userId).changes) > 0;
@@ -939,7 +953,7 @@ export class Store implements FileStore {
   listOpTeamMembers(teamId: number): OpTeamMemberRow[] {
     return (this.db.prepare('SELECT * FROM op_team_members WHERE team_id = ? ORDER BY user_name COLLATE NOCASE, user_id').all(teamId) as Record<string, unknown>[]).map((r) => ({
       teamId, userId: String(r.user_id), userName: String(r.user_name ?? ''), playerId: r.player_id == null ? null : Number(r.player_id),
-      playerName: String(r.player_name ?? ''), addedAt: Number(r.added_at),
+      playerName: String(r.player_name ?? ''), addedAt: Number(r.added_at), role: String(r.role ?? ''),
     }));
   }
   addOpTeamTarget(t: { teamId: number; townId: number; townName: string; islandX: number | null; islandY: number | null; role: string; assignees: string[]; notes: string; addedBy: string; addedAt: number }): number | null {
@@ -977,6 +991,8 @@ export class Store implements FileStore {
       createdBy: String(r.created_by), createdByName: String(r.created_by_name ?? ''), createdAt: Number(r.created_at),
       endsAt: Number(r.ends_at), closedAt: r.closed_at == null ? null : Number(r.closed_at), status: String(r.status),
       region: r.region == null || r.region === '' ? null : String(r.region), summaryJson: r.summary_json == null ? null : String(r.summary_json),
+      kind: r.kind === 'campaign' ? 'campaign' : 'op', landFrom: r.land_from == null ? null : Number(r.land_from), landTo: r.land_to == null ? null : Number(r.land_to),
+      parentId: r.parent_id == null ? null : Number(r.parent_id), focus: r.focus == null || r.focus === '' ? null : String(r.focus),
     };
   }
   private rowToOpTarget(r: Record<string, unknown>): OpTeamTargetRow {

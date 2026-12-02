@@ -24,7 +24,7 @@ describe('team visibility rules', () => {
     expect(canViewTeam('u3', members, { owner: true })).toBe(true);
     expect(canViewTeam('u3', members, { captainCreate: true })).toBe(true);
   });
-  it('create / manage: creator, admin, owner, or captain with the permission', () => {
+  it('create: admin, owner, or captain with the permission; manage: creator, admin or owner only', () => {
     expect(canCreateTeam({})).toBe(false);
     expect(canCreateTeam({ captain: true, createTeams: false })).toBe(false);
     expect(canCreateTeam({ captain: true, createTeams: true })).toBe(true);
@@ -32,7 +32,8 @@ describe('team visibility rules', () => {
     expect(canManageTeam('c', 'c', {})).toBe(true);
     expect(canManageTeam('x', 'c', {})).toBe(false);
     expect(canManageTeam('x', 'c', { admin: true })).toBe(true);
-    expect(canManageTeam('x', 'c', { captainCreate: true })).toBe(true);
+    expect(canManageTeam('x', 'c', { captainCreate: true })).toBe(false); // captains manage only their own teams
+    expect(canManageTeam('c', 'c', { captainCreate: true })).toBe(true);
   });
 });
 
@@ -184,7 +185,8 @@ describe('operation teams HTTP and store', () => {
       expect((await get(MEM, `/api/teams?id=${id}`)).status).toBe(200);
 
       expect((await post(MEM, { action: 'close', id })).status).toBe(403); // member, not manager
-      const addT = await post(MEM, { action: 'target.add', id, townId: 42, townName: 'Port', role: 'take' });
+      expect((await post(MEM, { action: 'target.add', id, townId: 42, townName: 'Port' })).status).toBe(403); // targets: managers only
+      const addT = await post(OWNER, { action: 'target.add', id, townId: 42, townName: 'Port', role: 'take' });
       expect(addT.status).toBe(200);
 
       // forbidden create for a linked non-admin
