@@ -56,6 +56,12 @@ export function parseWindow(from: unknown, to: unknown): { from: number | null; 
   return { from: f ?? t, to: t ?? f };
 }
 
+/** Why parseWindow refused: the end is before the start ('windowOrder'), or a time is not valid ('window'). */
+export function windowError(from: unknown, to: unknown): 'window' | 'windowOrder' {
+  const f = from == null || from === '' ? null : parseEndsAt(from), t = to == null || to === '' ? null : parseEndsAt(to);
+  return f != null && t != null && t < f ? 'windowOrder' : 'window';
+}
+
 /** Running tally of conquests in a focus area since a time (public conquest data). */
 export interface TallyItem { townId: number; time: number; outcome: 'taken' | 'lost' | 'other' }
 export function conquestTally(

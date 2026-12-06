@@ -78,6 +78,17 @@ function localInput(sec: number): string {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
+const ERR_KEY: Record<string, WebKey> = {
+  denied: 'teamErrDenied', name: 'teamErrName', endsAt: 'teamErrEndsAt', window: 'teamErrWindow', windowOrder: 'teamErrWindowOrder', windowEnd: 'teamErrWindowEnd',
+  parent: 'teamErrParent', missing: 'teamErrMissing', region: 'teamErrRegion', closed: 'teamErrClosed', full: 'teamErrFull', member: 'teamErrMember',
+  town: 'teamErrTown', duplicate: 'teamErrDuplicate', target: 'teamErrTarget', role: 'teamErrRole', kind: 'teamErrKind', island: 'teamErrIsland',
+};
+/** Landing window sanity (seconds; null = empty): until before from, or until after the team's end. */
+export function windowIssue(from: number | null, to: number | null, ends: number | null): 'teamWarnWindowOrder' | 'teamWarnWindowEnd' | null {
+  if (from != null && to != null && to < from) return 'teamWarnWindowOrder';
+  if (to != null && ends != null && ends > 0 && to > ends) return 'teamWarnWindowEnd';
+  return null;
+}
 function parseLocal(v: string): number | null {
   if (!v) return null;
   const t = Date.parse(v);
@@ -283,6 +294,7 @@ export class TeamsScreen {
       ? `<label>${esc(L('teamLandFrom'))}<input data-f="landFrom" type="datetime-local" value="${esc(f.landFrom)}"></label>
          <label>${esc(L('teamLandTo'))}<input data-f="landTo" type="datetime-local" value="${esc(f.landTo)}"></label>
          <label>${esc(L('teamEnds'))}<input data-f="ends" type="datetime-local" value="${esc(f.ends)}" required></label>
+         <p class="tm-warn err small" data-warn hidden></p>
          ${camps.length ? `<label>${esc(L('teamParent'))}<select data-f="parentId"><option value="">${esc(L('teamParentNone'))}</option>${camps.map((c) => `<option value="${c.id}"${String(c.id) === f.parentId ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>` : ''}`
       : `<label>${esc(L('teamEndsOptional'))}<input data-f="ends" type="datetime-local" value="${esc(f.ends)}"></label>`;
     const tchips = [...f.targets.values()].map((t) => `<span class="sx-chip tm-chip">🏛️ ${esc(t.name)}${t.player ? ` <span class="muted">${esc(t.player)}</span>` : ''} <button type="button" class="tm-x" data-a="d-tgt-del" data-town="${t.id}" aria-label="${esc(L('teamRemove'))}">×</button></span>`).join('');
@@ -350,6 +362,7 @@ export class TeamsScreen {
     const manage = t.canEdit ? `<div class="tm-manage">
         ${t.kind === 'op' ? `<label>${esc(L('teamLandFrom'))}<input id="tm-lf" data-keep="lf" type="datetime-local" value="${t.landFrom ? localInput(t.landFrom) : ''}"></label>
         <label>${esc(L('teamLandTo'))}<input id="tm-lt" data-keep="lt" type="datetime-local" value="${t.landTo && t.landTo !== t.landFrom ? localInput(t.landTo) : ''}"></label>
+        <p class="tm-warn err small" data-warn-d hidden></p>
         <button class="btn small ghost" type="button" data-a="window">${esc(L('teamSaveWindow'))}</button>` : ''}
         <label>${esc(L('teamExtendTo'))}<input id="tm-ext" data-keep="ext" type="datetime-local" value="${localInput(Math.max(t.endsAt || now, now) + (t.kind === 'op' ? 3600 : 7 * 86400))}"></label>
         <button class="btn small" type="button" data-a="extend">${esc(L('teamExtend'))}</button>
@@ -471,7 +484,16 @@ export class TeamsScreen {
     const form = this.el.querySelector<HTMLFormElement>('[data-a=create]');
     if (form && this.draft) this.bindForm(form, this.draft);
     $('[data-a=extend]').forEach((b) => b.addEventListener('click', () => void this.act({ action: 'extend', id: this.selected, endsAt: parseLocal(this.val('#tm-ext')) })));
-    $('[data-a=window]').forEach((b) => b.addEventListener('click', () => void this.act({ action: 'update', id: this.selected, landFrom: parseLocal(this.val('#tm-lf')), landTo: parseLocal(this.val('#tm-lt')) })));
+    const winCheck = () => {
+      const issue = windowIssue(parseLocal(this.val('#tm-lf')), parseLocal(this.val('#tm-lt')), this.detail?.endsAt ?? null);
+      const w = this.el.querySelector<HTMLElement>('[data-warn-d]');
+      if (w) { w.hidden = !issue; w.textContent = issue ? this.o.L(issue) : ''; }
+      $('[data-a=window]').forEach((b) => { (b as HTMLButtonElement).disabled = !!issue; });
+      return !issue;
+    };
+    this.el.querySelectorAll('#tm-lf, #tm-lt').forEach((i) => { i.addEventListener('input', winCheck); i.addEventListener('change', winCheck); });
+    winCheck();
+    $('[data-a=window]').forEach((b) => b.addEventListener('click', () => { if (winCheck()) void this.act({ action: 'update', id: this.selected, landFrom: parseLocal(this.val('#tm-lf')), landTo: parseLocal(this.val('#tm-lt')) }); }));
     $('[data-a=close]').forEach((b) => b.addEventListener('click', () => { if (confirm(this.o.L('teamConfirmClose'))) void this.act({ action: 'close', id: this.selected }); }));
     $('[data-a=mem-del]').forEach((b) => b.addEventListener('click', () => void this.act({ action: 'member.remove', id: this.selected, userId: b.dataset.u })));
     $<HTMLSelectElement>('[data-a=mem-role]').forEach((s) => s.addEventListener('change', () => {
@@ -498,11 +520,22 @@ export class TeamsScreen {
     this.el.dispatchEvent(new CustomEvent('tm-select', { detail: { id } }));
   }
 
+  /** Inline warning under the landing inputs; the create button is disabled while the window is wrong. */
+  private checkDraftWindow(form: HTMLFormElement, f: Draft): boolean {
+    if (f.kind !== 'op') return true;
+    const issue = windowIssue(parseLocal(f.landFrom), parseLocal(f.landTo), parseLocal(f.ends));
+    const w = form.querySelector<HTMLElement>('[data-warn]');
+    if (w) { w.hidden = !issue; w.textContent = issue ? this.o.L(issue) : ''; }
+    const b = form.querySelector<HTMLButtonElement>('button[type=submit]');
+    if (b) b.disabled = !!issue;
+    return !issue;
+  }
   private bindForm(form: HTMLFormElement, f: Draft) {
     form.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-f]').forEach((i) => {
-      const upd = () => { (f as unknown as Record<string, string>)[i.dataset.f!] = i.value; };
+      const upd = () => { (f as unknown as Record<string, string>)[i.dataset.f!] = i.value; this.checkDraftWindow(form, f); };
       i.addEventListener('input', upd); i.addEventListener('change', upd);
     });
+    this.checkDraftWindow(form, f);
     form.querySelectorAll<HTMLElement>('[data-a=kind]').forEach((b) => b.addEventListener('click', () => {
       const k = b.dataset.kind as Kind;
       if (k === f.kind) return;
@@ -586,6 +619,10 @@ export class TeamsScreen {
     if (this.busy) return;
     const name = f.name.trim();
     if (!name) { this.flash(this.o.L('teamName')); return; }
+    if (f.kind === 'op') {
+      const issue = windowIssue(parseLocal(f.landFrom), parseLocal(f.landTo), parseLocal(f.ends));
+      if (issue) { this.flash(this.o.L(issue)); return; }
+    }
     const n = (v: string) => (v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
     const x0 = n(f.x0), y0 = n(f.y0), x1 = n(f.x1), y1 = n(f.y1);
     const region = x0 != null && y0 != null && x1 != null && y1 != null ? { x0, y0, x1, y1 } : null;
@@ -604,14 +641,21 @@ export class TeamsScreen {
         this.selected = Number(r.body.id); this.detail = null; this.detailSig = '';
         this.render();
         this.el.dispatchEvent(new CustomEvent('tm-saved', { detail: { id: this.selected } }));
-      } else this.flash(String(r.body.error ?? r.status));
+      } else this.flash(this.errText(r.body.error ?? r.status));
     } finally { this.busy = false; }
   }
 
   private async act(body: Record<string, unknown>) {
     const r = await this.o.post('/api/teams', body);
     if (r.ok) { this.flashMsg = ''; this.el.dispatchEvent(new CustomEvent('tm-saved', { detail: { id: this.selected } })); }
-    else this.flash(String(r.body.error ?? r.status));
+    else this.flash(this.errText(r.body.error ?? r.status));
+  }
+
+  /** Server error code → a translated sentence (never the raw code). */
+  private errText(code: unknown): string {
+    const c = String(code);
+    const k = ERR_KEY[c];
+    return k ? this.o.L(k) : this.o.L('teamErrGeneric', { code: c });
   }
 
   private flash(msg: string) {

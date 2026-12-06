@@ -17,7 +17,7 @@ import { commandIsVisible } from './cmdKind.js';
 import {
   TEAM_LIMITS, asTeamKind, buildSummary, canCreateTeam, canManageTeam, canViewTeam, conquestTally,
   detectConflicts, inRegion, isTargetRole, landingKindFromLive, landingKindFromOp,
-  normalizeRegion, parseEndsAt, parseFocus, parseSummary, parseTeamColor, parseWindow, sanitizeMemberRole, sanitizeNotes, sanitizeTeamName,
+  normalizeRegion, parseEndsAt, parseFocus, parseSummary, parseTeamColor, parseWindow, windowError, sanitizeMemberRole, sanitizeNotes, sanitizeTeamName,
   shouldExpire, shouldPurge, sortLandings, type Conflict, type Landing, type TallyItem, type TeamFocus, type TeamKind, type TeamRegion,
   type TeamStatus, type TeamSummary, type TargetRole,
 } from './teamsCore.js';
@@ -348,8 +348,8 @@ export class TeamsService {
       endsAt = e;
     }
     const win = kind === 'op' ? parseWindow(body.landFrom ?? body.landAt, body.landTo) : { from: null, to: null };
-    if (!win) return { status: 400, error: 'window' };
-    if (win.to != null && endsAt && win.to > endsAt) return { status: 400, error: 'window' };
+    if (!win) return { status: 400, error: windowError(body.landFrom ?? body.landAt, body.landTo) };
+    if (win.to != null && endsAt && win.to > endsAt) return { status: 400, error: 'windowEnd' };
     let parentId: number | null = null;
     if (kind === 'op' && body.parentId != null && body.parentId !== '') {
       const p = this.store.getOpTeam(Number(body.parentId));
@@ -407,7 +407,9 @@ export class TeamsService {
     }
     if (row.kind === 'op' && (body.landFrom !== undefined || body.landTo !== undefined)) {
       const win = parseWindow(body.landFrom, body.landTo);
-      if (!win) return { status: 400, error: 'window' };
+      if (!win) return { status: 400, error: windowError(body.landFrom, body.landTo) };
+      const endsFor = patch.endsAt ?? row.endsAt;
+      if (win.to != null && endsFor && win.to > endsFor) return { status: 400, error: 'windowEnd' };
       patch.landFrom = win.from; patch.landTo = win.to;
     }
     if (body.region !== undefined) {
