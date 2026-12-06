@@ -34,7 +34,10 @@ export function totalUnits(cmds: LiveCommand[]): { units: Map<string, number>; u
   return { units, unknown };
 }
 
-const ROW = 48;
+/** Row height: 48 px on desktop, 72 px on phones (the units get their own line there; see app.css). */
+const narrow = typeof matchMedia === 'function' ? matchMedia('(max-width: 600px)') : null;
+let ROW = narrow?.matches ? 72 : 48;
+narrow?.addEventListener?.('change', (e) => { ROW = e.matches ? 72 : 48; });
 const OVERSCAN = 6;
 
 export function fmtCountdown(sec: number): string {
@@ -109,8 +112,8 @@ export function targetCards(cmds: LiveCommand[], incomingOnly: boolean): TargetC
 }
 
 
-const KIND_LABEL: Record<CmdKind, WebKey> = { attack: 'typeAttack', support: 'typeSupport', revolt: 'typeRevolt', conquest: 'typeConquest', siege: 'typeSiege', colonize: 'typeColonize', spy: 'typeSpy', farm: 'typeFarm', return: 'typeReturn', other: 'typeOther' };
-const BADGE_LABEL: Record<CmdInfo['badges'][number], WebKey> = { siege: 'badgeSiege', revoltArising: 'badgeRevoltArising', revoltRunning: 'badgeRevoltRunning', returning: 'badgeReturning', planned: 'planned', quest: 'badgeQuest', temple: 'badgeTemple', portal: 'badgePortal', spot: 'badgeSpot' };
+export const KIND_LABEL: Record<CmdKind, WebKey> = { attack: 'typeAttack', support: 'typeSupport', revolt: 'typeRevolt', conquest: 'typeConquest', siege: 'typeSiege', colonize: 'typeColonize', spy: 'typeSpy', farm: 'typeFarm', return: 'typeReturn', other: 'typeOther' };
+export const BADGE_LABEL: Record<CmdInfo['badges'][number], WebKey> = { siege: 'badgeSiege', revoltArising: 'badgeRevoltArising', revoltRunning: 'badgeRevoltRunning', returning: 'badgeReturning', planned: 'planned', quest: 'badgeQuest', temple: 'badgeTemple', portal: 'badgePortal', spot: 'badgeSpot' };
 const MS_LABEL: Record<MsKey, WebKey> = { towns: 'selectTowns', players: 'selectPlayers', alliances: 'selectAlliances', uploaders: 'uploadedBy' };
 
 export class LiveScreen {
@@ -357,7 +360,7 @@ export class LiveScreen {
       if (r.h) { out.push(`<div class="gr-h" style="top:${i * ROW}px"><b>${esc(r.label)}</b><span>${esc(L('commandsCount', { n: r.n }))} · ${esc(L('firstIn', { t: '' }))}<b data-arr="${r.first}">${fmtCountdown(r.first - nowS)}</b></span></div>`); continue; }
       const c = r.c;
       const soon = c.arrival - nowS < 600;
-      const key = `${i}|${c.id === this.selected ? 1 : 0}|${soon ? 1 : 0}`;
+      const key = `${i}|${c.id === this.selected ? 1 : 0}|${soon ? 1 : 0}|${ROW}`;
       const hit = this.rowCache.get(c);
       if (hit && hit.key === key) { out.push(hit.html); continue; }
       const d = r.d;
