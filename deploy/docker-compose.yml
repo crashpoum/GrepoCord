@@ -1,0 +1,53 @@
+# GrepoCord: deploy with the prebuilt image (no build, no source checkout needed).
+#
+#   1. Copy this file and .env.example (as .env) into an empty folder.
+#   2. Fill DISCORD_TOKEN and CLIENT_ID in .env (the rest is optional).
+#   3. docker compose up -d
+#   4. docker compose run --rm register        # once, and again after updates that change commands
+#
+# Update:  docker compose pull && docker compose up -d
+# Pin a version instead of "latest" with GREPOCORD_TAG=<git sha> in .env (tags: latest and the commit sha).
+name: grepocord
+
+services:
+  bot:
+    image: ghcr.io/crashpoum/grepocord:${GREPOCORD_TAG:-latest}
+    container_name: grepocord
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DB_PATH: /app/data/grepocord.sqlite
+    volumes:
+      # Named volume: the SQLite database survives updates and container re-creation.
+      - grepocord-data:/app/data
+    # The web app (live window, map, admin) listens on WEB_PORT (default 8080) inside the network. It is only enabled
+    # when PUBLIC_URL / ACTIVITY_CLIENT_ID is set. Publish it through the tunnel below, your own reverse proxy,
+    # or uncomment this to test locally on this machine only:
+    expose: ["8080"]
+    # ports: ["127.0.0.1:8080:8080"]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  # Optional Cloudflare named tunnel (outbound only). Enable: COMPOSE_PROFILES=tunnel in .env, with
+  # CLOUDFLARE_TUNNEL_TOKEN set; point the tunnel's public hostname to http://bot:8080. See SETUP-ACTIVITY.md.
+  cloudflared:
+    image: docker.io/cloudflare/cloudflared:latest
+    container_name: grepocord-tunnel
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run", "--token", "${CLOUDFLARE_TUNNEL_TOKEN:-}"]
+    depends_on: [bot]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  # One-off: register the slash commands.  docker compose run --rm register
+  register:
+    image: ghcr.io/crashpoum/grepocord:${GREPOCORD_TAG:-latest}
+    profiles: ["tools"]
+    env_file: .env
+    command: ["node", "--disable-warning=ExperimentalWarning", "compiled/register.js"]
+
+volumes:
+  grepocord-data:

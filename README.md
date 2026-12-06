@@ -138,6 +138,19 @@ web/                   browser/Activity client (Embedded App SDK 2.5, canvas map
 ```
 **Why SQLite?** A private alliance bot writes a few rows an hour. `node:sqlite` is built into Node ≥ 22.13, so there is no native DB module to compile, no DB container, and backups are a single file (`data/grepocord.sqlite`). It stores guild config, feeds, links, pending codes, GrepoData tokens per server, the last version of each world file (gzipped, for diffs), and per-player activity. For a big public deployment, swap `src/db.ts` for PostgreSQL behind the same methods.
 
+## Deploy with Docker
+
+A prebuilt multi-arch image (amd64, arm64) is published to GHCR by the workflow in [`deploy/github-workflow-docker.yml`](deploy/github-workflow-docker.yml) (copy it to `.github/workflows/docker.yml`) on every push to `main`: `ghcr.io/crashpoum/grepocord` (tags `latest` and the commit sha). No clone or build needed:
+
+1. Make an empty folder and copy [`deploy/docker-compose.yml`](deploy/docker-compose.yml) and [`.env.example`](.env.example) into it; rename the latter to `.env`.
+2. Fill `DISCORD_TOKEN` and `CLIENT_ID` in `.env` (create the app at the Discord developer portal; everything else is optional and documented in the file). Set `DEV_GUILD_ID` to see commands instantly on one server.
+3. `docker compose up -d`
+4. `docker compose run --rm register` (registers the slash commands; run it again after an update that adds or changes commands).
+
+The SQLite database lives in the `grepocord-data` volume, so updates keep it: `docker compose pull && docker compose up -d`. To pin a version, set `GREPOCORD_TAG=<commit sha>` in `.env`. The web app (live window, map, admin) is only started when `PUBLIC_URL` (or `ACTIVITY_CLIENT_ID`) is set; for the Cloudflare tunnel see [SETUP-ACTIVITY.md](SETUP-ACTIVITY.md) and set `COMPOSE_PROFILES=tunnel`. If the GHCR package is new it must be made public once (GitHub → Packages → grepocord → Package settings → Change visibility).
+
+The root `docker-compose.yml` keeps the build-from-source flow: `git pull && docker compose up -d --build`.
+
 ## Setup
 
 ### 1. Create the Discord application
